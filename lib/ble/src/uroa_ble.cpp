@@ -6,7 +6,7 @@
  * 設定Characteristicの暗号化・認証要件とConfigurationの状態検査は維持し、
  * onAuthenticationComplete()で認証結果だけをログへ記録する。保存済みボンドは自動削除しない。
  * Web側robot-wifi.tsはNot pairedを操作案内へ変換し、設定データを自動再送しない。
- * wire.protoの生成codecでBLE初期応答・MTU通知・設定ヘッダーを扱う。
+ * wire.protoの生成codecと返信生成でBLE初期応答・RPC初期Event・MTU通知・設定ヘッダーを扱う。
  * バッファーの所有、暗号化・認証の判定とコールバックへの配送は本ファイルに残す。
  */
 #include <uroa_wire.generated.h>
@@ -119,15 +119,13 @@ namespace uroa {
             rpcResult_->setCallbacks(this);
             rpcEvent_->setCallbacks(this);
             uint8_t initial[20]{};
-            wire::RemoteResult packet{};
-            packet.version = wire::RemoteResultLayout::versionDefault;
+            const auto packet = wire::makeRemoteResult();
             wire::writeRemoteResult(initial, packet);
             rpcResult_->setValue(initial, 20);
             {
                 std::lock_guard<std::mutex> guard(readValueMutex_);
                 std::memcpy(rpcResultValue_, initial, 20);
-                wire::RemoteEvent event{};
-                event.version = wire::RemoteEventLayout::versionDefault;
+                const auto event = wire::makeRemoteEvent();
                 wire::writeRemoteEvent(initial, event);
                 std::memcpy(rpcEventValue_, initial, 20);
             }

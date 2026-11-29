@@ -22,6 +22,8 @@ ResultとDebug Eventの通信タスク・loop()間の排他・GATT反映は[uroa
 
 RPC用の設定・コールバック・公開APIは[uroa_ble.h](include/uroa_ble.h)の`rpcControlUuid`等3個・`Callbacks::rpc`・`publishRpcResult/Event()`を参照する。GATTを分離し、受信内容は教材の[bytecode_rpc.cpp](../../app/diagram-control/src/bytecode_rpc.cpp)へコピーしてloop()で処理する。Read用の操作結果・先頭要求はmutexで保持し、GATT反映はonRead()で行う。通信形式の正本は[rpc-protocol.ts](../../../uroa/diagram/ts/ble-wifi/rpc-protocol.ts)。通知の欠落に依存せずReadと受付確認で配送する。
 
+RPCの初期Read値も[wire.proto](../../../uroa/diagram/rpc/wire.proto)から生成した返信関数を使う。登録の共通段階受信と要求キューは教材側で管理し、BLEライブラリーはバッファー保持・配送と認証を担当する。
+
 | コールバック | 呼び出し元・責任 |
 |---|---|
 | `command(data, length, generation)` | BLEタスク。バッファは呼び出し中だけ有効。すぐコピーして指令キューへ送る |

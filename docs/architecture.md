@@ -52,6 +52,8 @@ Displayの公開APIと転送仕様は[uroa_display.h](../lib/display/include/uro
 
 受信器の専用領域・排他・全体検証・確定と取消は[bytecode_receiver.cpp](../app/diagram-control/src/bytecode_receiver.cpp)、両経路で使う識別子は[control_session.h](../app/diagram-control/include/control_session.h)を正本とする。受信完了・開始・実行終了は別々の状態として扱う。
 
+段階受信の領域・位置確認は[WireUpload](../app/diagram-control/include/wire_upload.h)をコード・PC一覧・Python RPC登録で共有する。接続表はuroaの[wire.proto](../../uroa/diagram/rpc/wire.proto)から生成し、RPC登録では既存の固定領域を借用する。RPCの登録表検証・要求キュー・VMとの結付けは[bytecode_rpc.cpp](../app/diagram-control/src/bytecode_rpc.cpp)が担当する。通信形式とブラウザ側の責任は[rpc-protocol.ts](../../uroa/diagram/ts/ble-wifi/rpc-protocol.ts)を参照する。
+
 ## PythonサブセットVM
 
 VM開始・停止・実行元セッションの照合・バッファの借用は[main.cppのrunBytecode()/handle()](../app/diagram-control/src/main.cpp)、PythonBlockとの連携は[python-block.ts](../../uroa/diagram/ts/python/python-block.ts)を参照する。

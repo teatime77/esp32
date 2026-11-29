@@ -8,7 +8,7 @@
 - 通常指令の受理・振分け・応答は教材の[生成サービス](../../app/diagram-control/include/control_rpc.generated.h)、loop()での機器・VM処理は[main.cpp](../../app/diagram-control/src/main.cpp)を参照する。
 - `urgentStop(data, length)`の条件は[仕様コメント](include/uroa_protocol.h)を参照する。通常の形式検査と分けて維持する。
 - Telemetryの値・混在列・制約と転送等の固定領域は[device.proto](../../../uroa/diagram/rpc/device.proto)・[wire.proto](../../../uroa/diagram/rpc/wire.proto)から[uroa_wire.generated.h](include/uroa_wire.generated.h)・[実装](src/uroa_wire.generated.cpp)へ一度だけ生成する。必要な方向だけを出力し、生成物は手動編集しない。
-- コード転送・デバッグの返信は生成した`makeTransferResult()`・`makeDebugResult()`から作る。版・予約領域と初期値の扱いは[生成元](../../../uroa/diagram/rpc/wire.proto)・生成APIのコメントを参照する。受信・状態の所有とVM操作は教材側が担当する。
+- コード転送・デバッグ・Python RPCの返信は生成した`makeTransferResult()`・`makeDebugResult()`・`makeRemoteResult()`・`makeRemoteEvent()`から作る。版・予約領域と初期値の扱いは[生成元](../../../uroa/diagram/rpc/wire.proto)・生成APIのコメントを参照する。受信・状態の所有とVM操作は教材側が担当する。
 - 機器一覧は生成した`readDeviceInfoRecords()`で全件復号・検証し、`DeviceInfoRecordsEntry`へ渡す。出力の採用・登録の確定は教材側が行う。途中の出力を採用しない条件と既定値は生成元・生成APIのコメントを参照する。
 - `deviceTelemetryLength(sensorTypes, sensorCount)`は、サーボを除いたDeviceInfo順のセンサー種別から必要な通知長を計算する。未対応種別・不正な配列・サイズのオーバーフローでは0を返す。センサー0件はヘッダー8バイト。
 - `deviceTelemetry(out, capacity, flags, sequence, now, sensorTypes, sensorCount, imuRaw, distanceMm)`はversion=3のヘッダーと、指定順のIMU（種別0・13バイト）／超音波距離（種別2・3バイト）を連結する。IMUの14バイト生データと距離は呼出側が測定して渡し、同種別の複数レコードでは同じ物理センサーの結果を共有する。全引数と容量を検査してから書く。成功時は使用バイト数、引数不正・未対応種別・容量不足では0を返し、出力を変更しない。IMUを含まなければ`imuRaw=nullptr`でよい。

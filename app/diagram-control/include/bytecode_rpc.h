@@ -8,6 +8,7 @@
 #include <uroa_wire.generated.h>
 #include "bytecode_vm.h"
 #include "control_transport.h"
+#include "wire_upload.h"
 #include <atomic>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
@@ -62,7 +63,8 @@ class BytecodeRpc {
         uroa::wire::RegistryLimits::Records; ///< コンストラクタも含む動的nativeの上限。
     static constexpr size_t MaxConfig = uroa::wire::RegistryHeaderLayout::ByteLength +
         uroa::wire::RegistryRecordLayout::ByteLength * MaxBindings; ///< 署名・指紋登録の上限。
-    static constexpr size_t MaxRequests = 8; ///< ブラウザ受付未確認の要求数上限。
+    static constexpr size_t MaxRequests =
+        uroa::wire::RemoteDeliveryLimits::Requests; ///< ブラウザ受付未確認の要求数上限。
 
     using Code = uroa::wire::RemoteCode::Value; ///< RPC専用の受付結果。
 
@@ -127,10 +129,7 @@ class BytecodeRpc {
     uint32_t nonce_ = 0; ///< ブラウザが開始ごとに更新するRPC実行世代。
     uint16_t sequence_ = 0; ///< 最後に処理したControl連番。
     uint8_t config_[MaxConfig]{}; ///< 検証後も保持する指紋と動的ID表。
-    uint16_t total_ = 0; ///< BEGINで指定された設定長。
-    uint16_t received_ = 0; ///< DATAで保持した設定長。
-    uint32_t lastFrame_ = 0; ///< 設定受信の期限判定。
-    bool receiving_ = false; ///< 設定を受信中か。
+    WireUpload upload_; ///< config_を借用する共通段階受信。追加の領域確保・全体コピーを行わない。
     bool configured_ = false; ///< COMMIT済みか。
     bool used_ = false; ///< 設定をVM開始へ使用済みか。
     Code fault_ = Code::Ok; ///< キュー飽和・配送期限等の最初の障害。

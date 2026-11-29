@@ -195,6 +195,11 @@ namespace uroa {
         namespace RegistryLimits {
             constexpr size_t Records = 32; ///< .protoの最大長・件数。
         }
+        namespace RemoteDeliveryLimits {
+            constexpr size_t TimeoutMs = 5000; ///< .protoの最大長・件数。
+            constexpr size_t PollMs = 100; ///< .protoの最大長・件数。
+            constexpr size_t Requests = 8; ///< .protoの最大長・件数。
+        }
         namespace SnapshotStringLimits {
             constexpr size_t Utf8 = 262144; ///< .protoの最大長・件数。
         }
@@ -628,64 +633,6 @@ namespace uroa {
         RemoteHeader readRemoteHeader(const uint8_t *data);
 
         /**
-         * @brief RemoteBeginの既存wire配置。
-         */
-        struct RemoteBeginLayout {
-            static constexpr size_t ByteLength = 10; ///< 固定領域の長さ。
-            static constexpr size_t version = 0; ///< フィールド位置。
-            static constexpr uint32_t versionDefault = 2; ///< 宣言した既定値。
-            static constexpr size_t op = 1; ///< フィールド位置。
-            static constexpr size_t sequence = 2; ///< フィールド位置。
-            static constexpr size_t nonce = 4; ///< フィールド位置。
-            static constexpr size_t total = 8; ///< フィールド位置。
-        };
-        /**
-         * @brief 復号値。bytesは受信バッファーを借用し、直接構造体を送らない。
-         */
-        struct RemoteBegin {
-            uint8_t version; ///< wire上の値。
-            uint8_t op; ///< wire上の値。
-            uint16_t sequence; ///< wire上の値。
-            uint32_t nonce; ///< wire上の値。
-            uint16_t total; ///< wire上の値。
-        };
-        /**
-         * @brief 検査済み領域を復号する。
-         * @param data 10バイト以上の領域。
-         * @return bytesはdataと同じ寿命の借用。
-         */
-        RemoteBegin readRemoteBegin(const uint8_t *data);
-
-        /**
-         * @brief RemoteDataの既存wire配置。
-         */
-        struct RemoteDataLayout {
-            static constexpr size_t ByteLength = 10; ///< 固定領域の長さ。
-            static constexpr size_t version = 0; ///< フィールド位置。
-            static constexpr uint32_t versionDefault = 2; ///< 宣言した既定値。
-            static constexpr size_t op = 1; ///< フィールド位置。
-            static constexpr size_t sequence = 2; ///< フィールド位置。
-            static constexpr size_t nonce = 4; ///< フィールド位置。
-            static constexpr size_t offset = 8; ///< フィールド位置。
-        };
-        /**
-         * @brief 復号値。bytesは受信バッファーを借用し、直接構造体を送らない。
-         */
-        struct RemoteData {
-            uint8_t version; ///< wire上の値。
-            uint8_t op; ///< wire上の値。
-            uint16_t sequence; ///< wire上の値。
-            uint32_t nonce; ///< wire上の値。
-            uint16_t offset; ///< wire上の値。
-        };
-        /**
-         * @brief 検査済み領域を復号する。
-         * @param data 10バイト以上の領域。
-         * @return bytesはdataと同じ寿命の借用。
-         */
-        RemoteData readRemoteData(const uint8_t *data);
-
-        /**
          * @brief RemoteAckの既存wire配置。
          */
         struct RemoteAckLayout {
@@ -728,7 +675,9 @@ namespace uroa {
             static constexpr size_t state = 9; ///< フィールド位置。
             static constexpr size_t received = 10; ///< フィールド位置。
             static constexpr size_t reserved = 12; ///< フィールド位置。
+            static constexpr uint32_t reservedDefault = 0; ///< 宣言した既定値。
             static constexpr size_t extra = 16; ///< フィールド位置。
+            static constexpr uint32_t extraDefault = 0; ///< 宣言した既定値。
         };
         /**
          * @brief 復号値。bytesは受信バッファーを借用し、直接構造体を送らない。
@@ -764,6 +713,7 @@ namespace uroa {
             static constexpr size_t object = 10; ///< フィールド位置。
             static constexpr size_t method = 12; ///< フィールド位置。
             static constexpr size_t argc = 14; ///< フィールド位置。
+            static constexpr uint32_t argcMax = 1; ///< 宣言した範囲・予約値。
             static constexpr size_t error = 15; ///< フィールド位置。
             static constexpr size_t value = 16; ///< フィールド位置。
         };
@@ -1014,6 +964,12 @@ namespace uroa {
          * @param packet 復号した値。
          * @return wire上の値が有効ならtrue。
          */
+        bool validRemoteEvent(const RemoteEvent &packet);
+        /**
+         * @brief 生成元の固定値・範囲・予約値を検査する。
+         * @param packet 復号した値。
+         * @return wire上の値が有効ならtrue。
+         */
         bool validDeviceServo(const DeviceServo &packet);
         /**
          * @brief 生成元の固定値・範囲・予約値を検査する。
@@ -1107,15 +1063,18 @@ namespace uroa {
             uint8_t dataLength; ///< dataLengthの宣言値。
             uint8_t sizeOffset; ///< sizeOffsetの宣言値。
             uint8_t offsetOffset; ///< offsetOffsetの宣言値。
+            uint8_t sizeBytes; ///< sizeBytesの宣言値。
+            uint8_t offsetBytes; ///< offsetBytesの宣言値。
             uint8_t unitBytes; ///< unitBytesの宣言値。
             bool acknowledgeEach; ///< acknowledgeEachの宣言値。
             uint32_t receiveTimeoutMs; ///< receiveTimeoutMsの宣言値。
             uint32_t replyTimeoutMs; ///< replyTimeoutMsの宣言値。
             uint32_t pollIntervalMs; ///< pollIntervalMsの宣言値。
         };
-        constexpr UploadLayout ProgramUpload{1, 2, 3, 4, 10, 10, 10, 6, 6, 1, false, 15000, 10000, 20}; ///< Programの段階転送。
-        constexpr UploadLayout BreakpointsUpload{1, 2, 3, 6, 8, 12, 12, 8, 8, 2, true, 5000, 2500, 8}; ///< Breakpointsの段階転送。
-        constexpr UploadLayout PointsUpload{7, 8, 9, 6, 8, 12, 12, 8, 8, 2, true, 5000, 2500, 8}; ///< Pointsの段階転送。
+        constexpr UploadLayout ProgramUpload{1, 2, 3, 4, 10, 10, 10, 6, 6, 4, 4, 1, false, 15000, 10000, 20}; ///< Programの段階転送。
+        constexpr UploadLayout BreakpointsUpload{1, 2, 3, 6, 8, 12, 12, 8, 8, 4, 4, 2, true, 5000, 2500, 8}; ///< Breakpointsの段階転送。
+        constexpr UploadLayout PointsUpload{7, 8, 9, 6, 8, 12, 12, 8, 8, 4, 4, 2, true, 5000, 2500, 8}; ///< Pointsの段階転送。
+        constexpr UploadLayout RemoteUpload{1, 2, 3, 5, 8, 10, 10, 8, 8, 2, 2, 1, true, 2500, 2500, 10}; ///< Remoteの段階転送。
     }
 }
 namespace uroa {
@@ -1144,5 +1103,29 @@ namespace uroa {
          * @return 符号化する返信。
          */
         DebugResult makeDebugResult(uint8_t op = 0, uint16_t request = 0, uint8_t code = 0, uint8_t state = 0, uint32_t revision = 0, uint32_t value = 0, uint32_t extra = 0);
+        /**
+         * @brief RemoteResultの返信を作る。版・予約領域は生成定義で埋め、未開始の値は省略時0。
+         * @param op 機能側が確定した値。
+         * @param sequence 機能側が確定した値。
+         * @param nonce 機能側が確定した値。
+         * @param code 機能側が確定した値。
+         * @param state 機能側が確定した値。
+         * @param received 機能側が確定した値。
+         * @return 符号化する返信。
+         */
+        RemoteResult makeRemoteResult(uint8_t op = 0, uint16_t sequence = 0, uint32_t nonce = 0, uint8_t code = 0, uint8_t state = 0, uint16_t received = 0);
+        /**
+         * @brief RemoteEventの返信を作る。版・予約領域は生成定義で埋め、未開始の値は省略時0。
+         * @param kind 機能側が確定した値。
+         * @param nonce 機能側が確定した値。
+         * @param id 機能側が確定した値。
+         * @param object 機能側が確定した値。
+         * @param method 機能側が確定した値。
+         * @param argc 機能側が確定した値。
+         * @param error 機能側が確定した値。
+         * @param value 機能側が確定した値。
+         * @return 符号化する返信。
+         */
+        RemoteEvent makeRemoteEvent(uint8_t kind = 0, uint32_t nonce = 0, uint32_t id = 0, uint16_t object = 0, uint16_t method = 0, uint8_t argc = 0, uint8_t error = 0, int32_t value = 0);
     }
 }

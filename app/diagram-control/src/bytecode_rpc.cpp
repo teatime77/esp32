@@ -2,7 +2,7 @@
  * @file bytecode_rpc.cpp
  * @brief BLEの登録・受付確認をloop()で処理し、VMの整数通知をキューへコピーする。
  * @details 登録・要求・Result/Event version=2。通信CRCは持たず、全長と受信位置を確認する。
- * 登録表・要求・Result/Eventはwire.protoの生成codecを使う。
+ * 登録表・Result/Eventの照合と返信はwire.protoから生成し、登録の蓄積は共通WireUploadへ委譲する。
  * 署名の照合・所有キュー・nonce・接続世代とWorker受付ACKの契約は本ファイルとrpc-protocol.tsが管理する。
  */
 #include <uroa_wire.generated.h>
@@ -17,7 +17,6 @@ namespace {
     using namespace uroa::wire::RemoteOperation;
     using namespace uroa::wire::RemoteState;
     using namespace uroa::wire::RemoteKind;
-
 }
 
 /**
@@ -63,7 +62,7 @@ void BytecodeRpc::stop() {
     }
     entries_.reset();
     configured_ = false;
-    receiving_ = false;
+    upload_.cancel();
     used_ = false;
     count_ = 0;
     head_ = 0;
@@ -146,9 +145,8 @@ BytecodeVM::Error BytecodeRpc::invoke(BytecodeVM::NativeCall &call) {
  */
 BytecodeRpc::Code BytecodeRpc::configure() {
     const auto header = uroa::wire::readRegistryHeader(config_);
-    if (total_ < uroa::wire::RegistryHeaderLayout::ByteLength || header.version != ProtocolVersion ||
-        header.count == 0 || header.count > MaxBindings || header.reserved ||
-        total_ !=
+    if (header.version != ProtocolVersion || header.count == 0 || header.count > MaxBindings || header.reserved ||
+        upload_.total !=
             uroa::wire::RegistryHeaderLayout::ByteLength +
                 header.count * uroa::wire::RegistryRecordLayout::ByteLength) {
         return Format;
@@ -229,12 +227,12 @@ bool BytecodeRpc::bindProgram(const uint8_t *data, size_t length, ControlSession
  */
 void BytecodeRpc::result(const Frame &frame, Code code) {
     const auto header = uroa::wire::readRemoteHeader(frame.data);
-    const uroa::wire::RemoteResult packet{header.version, header.op, header.sequence, header.nonce,
-        static_cast<uint8_t>(code),
-        static_cast<uint8_t>(configured_ ? Configured
-                : receiving_             ? Receiving
-                                         : Unregistered),
-        received_, 0, 0};
+    const auto packet =
+        uroa::wire::makeRemoteResult(header.op, header.sequence, header.nonce, static_cast<uint8_t>(code),
+            static_cast<uint8_t>(configured_ ? Configured
+                    : upload_.receiving      ? Receiving
+                                             : Unregistered),
+            upload_.received);
     uint8_t bytes[uroa::wire::RemoteResultLayout::ByteLength];
     uroa::wire::writeRemoteResult(bytes, packet);
     transport_.publishRpcResult(bytes, sizeof bytes, frame.session);
@@ -254,7 +252,7 @@ void BytecodeRpc::handle(const Frame &frame) {
         code = Format;
     }
     else if (header.op == Begin) {
-        if (frame.length != uroa::wire::RemoteBeginLayout::ByteLength || vm_.state == BytecodeVM::State::Running ||
+        if (frame.length != uroa::wire::RemoteUpload.beginLength || vm_.state == BytecodeVM::State::Running ||
             vm_.state == BytecodeVM::State::Paused) {
             code = Busy;
         }
@@ -263,12 +261,13 @@ void BytecodeRpc::handle(const Frame &frame) {
             session_ = frame.session;
             nonce_ = nonce;
             sequence_ = sequence;
-            const auto begin = uroa::wire::readRemoteBegin(data);
-            total_ = begin.total;
-            received_ = 0;
             nextId_ = 0;
-            receiving_ = total_ >= uroa::wire::RegistryHeaderLayout::ByteLength && total_ <= MaxConfig;
-            code = receiving_ ? Ok : Range;
+            code = static_cast<Code>(
+                upload_.accept(uroa::wire::RemoteUpload, header.op, data, frame.length, MaxConfig, config_));
+            if (code == Ok && upload_.total < uroa::wire::RegistryHeaderLayout::ByteLength) {
+                upload_.cancel();
+                code = Range;
+            }
         }
     }
     else if (nonce != nonce_ || frame.session.generation != session_.generation ||
@@ -277,17 +276,13 @@ void BytecodeRpc::handle(const Frame &frame) {
     }
     else {
         sequence_ = sequence;
-        if (header.op == Data && receiving_ && frame.length > uroa::wire::RemoteDataLayout::ByteLength &&
-            uroa::wire::readRemoteData(data).offset == received_ &&
-            received_ + frame.length - uroa::wire::RemoteDataLayout::ByteLength <= total_) {
-            std::memcpy(config_ + received_, data + uroa::wire::RemoteDataLayout::ByteLength,
-                frame.length - uroa::wire::RemoteDataLayout::ByteLength);
-            received_ += frame.length - uroa::wire::RemoteDataLayout::ByteLength;
-        }
-        else if (header.op == Commit && frame.length == uroa::wire::RemoteHeaderLayout::ByteLength && receiving_ &&
-            received_ == total_) {
-            code = configure();
-            receiving_ = false;
+        if (header.op == Data || header.op == Commit) {
+            code = static_cast<Code>(
+                upload_.accept(uroa::wire::RemoteUpload, header.op, data, frame.length, MaxConfig, config_));
+            if (code == Ok && upload_.sealed) {
+                code = configure();
+                upload_.sealed = false;
+            }
         }
         else if (header.op == Ack && frame.length == uroa::wire::RemoteAckLayout::ByteLength && configured_ && count_ &&
             uroa::wire::readRemoteAck(data).id == requests_[head_].id) {
@@ -301,7 +296,6 @@ void BytecodeRpc::handle(const Frame &frame) {
             code = Order;
         }
     }
-    lastFrame_ = millis();
     // ACK・COMMITのResult直後にReadされても、旧先頭・旧世代を返さない順序にする。
     publish();
     result(frame, code);
@@ -311,10 +305,7 @@ void BytecodeRpc::handle(const Frame &frame) {
  * @copydoc BytecodeRpc::publish
  */
 void BytecodeRpc::publish() {
-    uroa::wire::RemoteEvent event{};
-    event.version = ProtocolVersion;
-    event.kind = fault_ != Ok ? Fault : count_ ? Pending : Empty;
-    event.nonce = nonce_;
+    auto event = uroa::wire::makeRemoteEvent(fault_ != Ok ? Fault : count_ ? Pending : Empty, nonce_);
     if (fault_ != Ok) {
         event.error = fault_;
     }
@@ -348,7 +339,8 @@ void BytecodeRpc::process() {
             handle(frame);
         }
     }
-    if ((receiving_ && millis() - lastFrame_ > 2500) || (count_ && millis() - requests_[head_].time > 5000)) {
+    if (upload_.expired(uroa::wire::RemoteUpload) ||
+        (count_ && millis() - requests_[head_].time > uroa::wire::RemoteDeliveryLimits::TimeoutMs)) {
         if (fault_ == Ok) {
             fault_ = Timeout;
             vm_.stop();

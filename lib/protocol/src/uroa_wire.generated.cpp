@@ -393,45 +393,7 @@ namespace uroa {
             return packet;
         }
 
-        /**
-         * @brief 検査済み固定領域を復号する。
-         * @param data 入力領域。
-         * @return 値と借用bytes。
-         */
-        RemoteBegin readRemoteBegin(const uint8_t *data) {
-            RemoteBegin packet{};
-            const uint32_t versionValue = (static_cast<uint32_t>(data[0]));
-            packet.version = static_cast<uint8_t>(versionValue);
-            const uint32_t opValue = (static_cast<uint32_t>(data[1]));
-            packet.op = static_cast<uint8_t>(opValue);
-            const uint32_t sequenceValue = (static_cast<uint32_t>(data[2])) | (static_cast<uint32_t>(data[3]) << 8);
-            packet.sequence = static_cast<uint16_t>(sequenceValue);
-            const uint32_t nonceValue = (static_cast<uint32_t>(data[4])) | (static_cast<uint32_t>(data[5]) << 8) | (static_cast<uint32_t>(data[6]) << 16) | (static_cast<uint32_t>(data[7]) << 24);
-            packet.nonce = static_cast<uint32_t>(nonceValue);
-            const uint32_t totalValue = (static_cast<uint32_t>(data[8])) | (static_cast<uint32_t>(data[9]) << 8);
-            packet.total = static_cast<uint16_t>(totalValue);
-            return packet;
-        }
 
-        /**
-         * @brief 検査済み固定領域を復号する。
-         * @param data 入力領域。
-         * @return 値と借用bytes。
-         */
-        RemoteData readRemoteData(const uint8_t *data) {
-            RemoteData packet{};
-            const uint32_t versionValue = (static_cast<uint32_t>(data[0]));
-            packet.version = static_cast<uint8_t>(versionValue);
-            const uint32_t opValue = (static_cast<uint32_t>(data[1]));
-            packet.op = static_cast<uint8_t>(opValue);
-            const uint32_t sequenceValue = (static_cast<uint32_t>(data[2])) | (static_cast<uint32_t>(data[3]) << 8);
-            packet.sequence = static_cast<uint16_t>(sequenceValue);
-            const uint32_t nonceValue = (static_cast<uint32_t>(data[4])) | (static_cast<uint32_t>(data[5]) << 8) | (static_cast<uint32_t>(data[6]) << 16) | (static_cast<uint32_t>(data[7]) << 24);
-            packet.nonce = static_cast<uint32_t>(nonceValue);
-            const uint32_t offsetValue = (static_cast<uint32_t>(data[8])) | (static_cast<uint32_t>(data[9]) << 8);
-            packet.offset = static_cast<uint16_t>(offsetValue);
-            return packet;
-        }
 
         /**
          * @brief 検査済み固定領域を復号する。
@@ -609,8 +571,6 @@ namespace uroa {
         }
 
 
-
-
         /**
          * @brief 固定領域を書く。
          * @param out 出力領域。
@@ -678,6 +638,9 @@ namespace uroa {
     namespace wire {
         bool validDebugResult(const DebugResult &packet) {
             return (packet.state <= 5) && (packet.reserved == 0);
+        }
+        bool validRemoteEvent(const RemoteEvent &packet) {
+            return (packet.argc <= 1);
         }
         bool validDeviceServo(const DeviceServo &packet) {
             return (packet.channel <= 15) && (packet.mode <= 1);
@@ -845,6 +808,34 @@ namespace uroa {
          */
         DebugResult makeDebugResult(uint8_t op, uint16_t request, uint8_t code, uint8_t state, uint32_t revision, uint32_t value, uint32_t extra) {
             return {2, op, request, code, state, 0, revision, value, extra};
+        }
+        /**
+         * @brief RemoteResultの返信を作る。版・予約領域は生成定義で埋め、未開始の値は省略時0。
+         * @param op 機能側が確定した値。
+         * @param sequence 機能側が確定した値。
+         * @param nonce 機能側が確定した値。
+         * @param code 機能側が確定した値。
+         * @param state 機能側が確定した値。
+         * @param received 機能側が確定した値。
+         * @return 符号化する返信。
+         */
+        RemoteResult makeRemoteResult(uint8_t op, uint16_t sequence, uint32_t nonce, uint8_t code, uint8_t state, uint16_t received) {
+            return {2, op, sequence, nonce, code, state, received, 0, 0};
+        }
+        /**
+         * @brief RemoteEventの返信を作る。版・予約領域は生成定義で埋め、未開始の値は省略時0。
+         * @param kind 機能側が確定した値。
+         * @param nonce 機能側が確定した値。
+         * @param id 機能側が確定した値。
+         * @param object 機能側が確定した値。
+         * @param method 機能側が確定した値。
+         * @param argc 機能側が確定した値。
+         * @param error 機能側が確定した値。
+         * @param value 機能側が確定した値。
+         * @return 符号化する返信。
+         */
+        RemoteEvent makeRemoteEvent(uint8_t kind, uint32_t nonce, uint32_t id, uint16_t object, uint16_t method, uint8_t argc, uint8_t error, int32_t value) {
+            return {2, kind, nonce, id, object, method, argc, error, value};
         }
     }
 }

@@ -1,5 +1,32 @@
 # ビルドと検証
 
+## 通信簡略化4-B：Python RPC登録・返信の共通接続（2026-11-29）
+
+uroaの[段階別計画](../../uroa/docs/diagram/python/rpc-implementation-plan.md)の4-Bを継続した。[wire.proto](../../uroa/diagram/rpc/wire.proto)からRPC登録の16ビット全長・位置と転送手順の接続を生成し、[WireUpload](../app/diagram-control/include/wire_upload.h)へ既存の固定登録領域を渡す。専用の蓄積・位置確認を削除し、Result／EventとBLE初期Read値も生成した返信関数へ接続した。動的指紋・要求キュー・VM・接続世代とWorker受付後だけのACKは所有者に残す。
+
+```powershell
+# D:/usr/prj/uroa
+node diagram/rpc/generate.mjs --esp32
+node diagram/rpc/generate.mjs --check --esp32
+
+# D:/usr/prj/esp32/app/diagram-control
+Get-Content platformio.ini
+& C:/Users/hamad/.platformio/penv/Scripts/platformio.exe run
+```
+
+現在の`default_envs = supermini_esp32s3`を実行直前に確認し、別環境を指定せずビルド成功（68.10秒）。既存PlatformIOキャッシュ・ロックを利用した。RAM 59,876 / 327,680バイト、Flash 1,088,697 / 1,310,720バイト。前回からRAM +24バイト、Flash -20バイト。共通受信器の書込先・状態保持の拡張によりRAMは増えたが、RPC登録用の追加バッファー確保・全体コピーは行わない。他環境・XIAO専用カメラ本体は未確認。
+
+取得済みEmscripten 4.0.23と固定tcc資産で共通VM・生成C++も再ビルドし、成功した。diagram-controlで次を実行した。
+
+```powershell
+$env:EMSDK_PYTHON='C:/Users/hamad/.platformio/penv/Scripts/python.exe'
+$env:EM_CONFIG="$env:TEMP/uroa-browser-kernel/emsdk/.emscripten"
+$env:PYTHONDONTWRITEBYTECODE='1'
+& C:/Users/hamad/.platformio/penv/Scripts/python.exe -B browser/build.py --emsdk "$env:TEMP/uroa-browser-kernel/emsdk" --output D:/usr/prj/uroa/public/diagram/runtime/v1
+```
+
+配布JS／Wasm／assets.jsonに差分はなかった。継続利用するC++ 25固定配置・TS 23配置の長さ・位置は変更前と静的に一致した（C++の実行時接続表UploadLayoutは数に含めない）。不要になったRPC BEGIN／DATAの復号codecを削除したが、生成元のフィールド配置は同一。Webのverify・集計は[uroaの記録](../../uroa/docs/build-and-test.md)を参照する。テストの作成・実行、バイト列の実行比較、ブラウザ・実BLE／Wi-Fi・Upload・実機確認は行っていない。4-Bは進行中で、動的指紋・操作別振分け・Snapshot等と、Future等は後続作業。
+
 ## 通信簡略化4-B：機器一覧の型付き復号（2026-11-29）
 
 uroaの[段階別計画](../../uroa/docs/diagram/python/rpc-implementation-plan.md)の4-Bに着手し、[wire.proto](../../uroa/diagram/rpc/wire.proto)から機器一覧の全件復号・検証と共通の登録値型を生成した。main.cppの手書きのレコード長判定・サーボ復号・値検証と型定義を削除し、生成した一時出力が全件成功した場合だけ確定する。空一覧、失敗時の以前の一覧の保持、確定後のSTREAM停止は維持した。
