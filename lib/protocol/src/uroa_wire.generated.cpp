@@ -567,7 +567,6 @@ namespace uroa {
             return packet;
         }
 
-
         /**
          * @brief 固定領域を書く。
          * @param out 出力領域。

@@ -1122,3 +1122,105 @@ namespace uroa {
         RemoteEvent makeRemoteEvent(uint8_t kind = 0, uint32_t nonce = 0, uint32_t id = 0, uint16_t object = 0, uint16_t method = 0, uint8_t argc = 0, uint8_t error = 0, int32_t value = 0);
     }
 }
+namespace uroa {
+    namespace wire {
+        /**
+         * @brief service/rpcの形式検査と型付き振分け。所有者の状態・キューは保持しない。
+         */
+        struct DebugServer {
+            /**
+             * @brief loop()で所有者の受付を確認し、要求を機能本体へ渡す。
+             * @tparam Handler begin/currentProgram・replyと機能ハンドラーを持つ所有者。
+             * @param data 8バイト以上の検査済みコピー。
+             * @param length コピーの有効長。
+             * @param owner その要求を処理する所有者。
+             */
+            template <class Handler>
+            static void dispatch(const uint8_t *data, size_t length, Handler &owner) {
+                const auto header = readDebugHeader(data);
+                if (!owner.begin(header)) {
+                    return;
+                }
+                if (header.version != DebugHeaderLayout::versionDefault) {
+                    owner.reply(DebugCode::Format);
+                    return;
+                }
+                switch (header.op) {
+                case DebugOperation::Query:
+                {
+                    if (length != DebugHeaderLayout::ByteLength || header.revision != 0) {
+                        owner.reply(DebugCode::Format);
+                        return;
+                    }
+                    owner.query();
+                    return;
+                }
+                case DebugOperation::Chunk:
+                {
+                    if (!owner.currentProgram(header.revision)) {
+                        return;
+                    }
+                    if (length != DebugChunkLayout::ByteLength) {
+                        owner.reply(DebugCode::Format);
+                        return;
+                    }
+                    const auto packet = readDebugChunk(data);
+                    owner.chunk(packet.stopId, packet.offset);
+                    return;
+                }
+                case DebugOperation::Clear:
+                {
+                    if (!owner.currentProgram(header.revision)) {
+                        return;
+                    }
+                    if (length != DebugHeaderLayout::ByteLength) {
+                        owner.reply(DebugCode::Format);
+                        return;
+                    }
+                    owner.clear();
+                    return;
+                }
+                case DebugOperation::Continue:
+                case DebugOperation::Over:
+                case DebugOperation::In:
+                case DebugOperation::Out:
+                {
+                    if (!owner.currentProgram(header.revision)) {
+                        return;
+                    }
+                    if (length != DebugExecuteLayout::ByteLength) {
+                        owner.reply(DebugCode::Format);
+                        return;
+                    }
+                    const auto packet = readDebugExecute(data);
+                    owner.execute(header.op - DebugOperation::Continue, packet.stopId);
+                    return;
+                }
+                case DebugOperation::Begin:
+                case DebugOperation::Data:
+                case DebugOperation::Commit:
+                {
+                    if (!owner.currentProgram(header.revision)) {
+                        return;
+                    }
+                    owner.upload(BreakpointsUpload, data, length);
+                    return;
+                }
+                case DebugOperation::PointsBegin:
+                case DebugOperation::PointsData:
+                case DebugOperation::PointsCommit:
+                {
+                    if (!owner.currentProgram(header.revision)) {
+                        return;
+                    }
+                    owner.upload(PointsUpload, data, length);
+                    return;
+                }
+                    default:
+                        owner.reply(DebugCode::Format);
+                        return;
+                }
+            }
+        };
+    }
+}
