@@ -1037,6 +1037,24 @@ namespace uroa {
          * @return 不明な種別なら0。
          */
         size_t DeviceInfoRecordsRecordLength(uint8_t kind);
+        /**
+         * @brief 全レコード共通の登録値。存在しないフィールドは宣言した既定値または0。
+         */
+        struct DeviceInfoRecordsEntry {
+            uint8_t deviceType; ///< 復号した登録値。
+            uint8_t channel; ///< 復号した登録値。
+            uint8_t mode; ///< 復号した登録値。
+        };
+        /**
+         * @brief 登録列を復号・検証する。失敗時の途中出力は採用しない。
+         * @param data 入力。空の列はnullptrも可。
+         * @param length 入力長。
+         * @param out 所有者の一時出力領域。
+         * @param capacity 出力件数の上限。
+         * @param outCount 成功した場合だけ全件数を設定する。
+         * @return 全件が有効ならtrue。空の列も成功。
+         */
+        bool readDeviceInfoRecords(const uint8_t *data, size_t length, DeviceInfoRecordsEntry *out, size_t capacity, size_t &outCount);
         namespace TelemetryRecordsLimits {
             constexpr size_t MaxRecords = 20; ///< 教材の登録件数上限。
             constexpr size_t MaxBytes = 268; ///< 教材の列全体の上限。

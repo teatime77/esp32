@@ -29,7 +29,7 @@ Wi-Fiのプログラム・デバッグ窓口と認証付きRead、両経路で�
 
 ## DeviceInfo
 
-DeviceInfoはdiagram上の機器情報を送る独立したCharacteristicで、Commandの10バイト形式やopcodeは使わない。1回の書き込み全体を機器一覧とし、先頭のversion・件数・終端・未使用領域の0埋めは付けない。各値はu8。diagramはセンサー、アクチュエータの順で`writeDeviceInfo()`の出力を連結し、使用したバイト数だけを送る。種別0はIMU6Axisなので、0埋めを機器一覧の末尾へ加えない。
+DeviceInfoはdiagram上の機器情報を送る独立したCharacteristicで、Commandの10バイト形式やopcodeは使わない。1回の書き込み全体を機器一覧とし、先頭のversion・件数・終端・未使用領域の0埋めは付けない。各値はu8。diagramはセンサー、アクチュエータの順で型付きの`deviceInfo()`を集め、生成した`encodeDeviceInfoRecords()`で一括符号化し、使用したバイト数だけを送る。種別0はIMU6Axisなので、0埋めを機器一覧の末尾へ加えない。
 
 | 種別 | 名前 | レコード長 | 内容 |
 |---|---|---|---|

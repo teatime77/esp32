@@ -6,7 +6,7 @@
  * 通常通信の受信元・接続世代の照合と通知配送はcontrol_transport.h/.cppへ委譲する。
  * BLEのRPC登録・整数要求キューはbytecode_rpc.h/.cppが所有し、VM開始時に対応するnative表を選ぶ。
  * 通常指令の受理・opcode振分け・応答生成はcontrol_rpc.generated.h/.cpp、ここには機能本体と状態取得を置く。
- * 機器一覧のレコード長・値・GATT UUIDはwire.protoの生成定義を使う。登録の全件確定と機器操作はここが所有する。
+ * 機器一覧の全件復号・形式検査はwire.protoの生成処理へ委譲する。登録の確定と機器操作はここが所有する。
  */
 #include <Arduino.h>
 #include <Wire.h>
@@ -47,13 +47,9 @@ namespace {
     using DeviceType = uroa::wire::DeviceKind::Value;
 
     /**
-     * @brief 受信済み機器情報。channelとmodeはサーボの場合だけ使う。
+     * @brief 全件検証済みの登録値。機器種別・追加設定は生成した列復号から受け取る。
      */
-    struct DeviceInfoEntry {
-        DeviceType type; ///< Web側のDeviceTypeと共通の種別。handleDeviceInfo()が全件検証する。
-        uint8_t channel = 255; ///< サーボのCH0〜15。他の種別では未使用。
-        uint8_t mode = 0; ///< サーボの0=角度、1=速度。他の種別では未使用。
-    };
+    using DeviceInfoEntry = uroa::wire::DeviceInfoRecordsEntry;
 
     DeviceInfoEntry deviceInfos[DeviceInfoMaxLength]; ///< loop()だけが更新する、受信順の機器一覧。
     size_t deviceInfoCount = 0; ///< 一覧の有効件数。Wi-Fi切り替え時は維持し、終了・飽和時にloop()で消去する。
@@ -456,34 +452,11 @@ namespace {
      * Wi-Fi切替直後もWeb側が一覧を再送し、置換で停止したSTREAMを新しく要求する。
      */
     void handleDeviceInfo(const uint8_t *data, size_t length) {
-        if (length > DeviceInfoMaxLength) {
-            Serial.println("DeviceInfo rejected: payload too long");
-            return;
-        }
         DeviceInfoEntry received[DeviceInfoMaxLength];
         size_t count = 0;
-        size_t offset = 0;
-        while (offset < length) {
-            const auto tag = uroa::wire::readDeviceTag(data + offset);
-            const size_t bytes = uroa::wire::DeviceInfoRecordsRecordLength(tag.deviceType);
-            if (bytes == 0 || bytes > length - offset) {
-                Serial.println("DeviceInfo rejected: invalid record length or type");
-                return;
-            }
-            DeviceInfoEntry entry{};
-            entry.type = static_cast<DeviceType>(tag.deviceType);
-            if (entry.type == DeviceType::ServoMotor) {
-                const auto record = uroa::wire::readDeviceServo(data + offset);
-                if (!uroa::wire::validDeviceServo(record)) {
-                    Serial.println("DeviceInfo rejected: invalid servo record");
-                    return;
-                }
-                entry.channel = record.channel;
-                entry.mode = record.mode;
-            }
-            offset += bytes;
-            received[count] = entry;
-            ++count;
+        if (!uroa::wire::readDeviceInfoRecords(data, length, received, DeviceInfoMaxLength, count)) {
+            Serial.println("DeviceInfo rejected: invalid records");
+            return;
         }
         if (count > 0) {
             std::memcpy(deviceInfos, received, count * sizeof(DeviceInfoEntry));
@@ -497,7 +470,7 @@ namespace {
         for (size_t index = 0; index < deviceInfoCount; ++index) {
             const auto &entry = deviceInfos[index];
             Serial.printf("DeviceInfo[%u]: type=%u channel=%u mode=%u\n", static_cast<unsigned>(index),
-                static_cast<unsigned>(entry.type), static_cast<unsigned>(entry.channel),
+                static_cast<unsigned>(entry.deviceType), static_cast<unsigned>(entry.channel),
                 static_cast<unsigned>(entry.mode));
         }
     }
@@ -509,7 +482,7 @@ namespace {
      */
     bool hasSensor(DeviceType type) {
         for (size_t index = 0; index < deviceInfoCount; ++index) {
-            if (deviceInfos[index].type == type) {
+            if (deviceInfos[index].deviceType == type) {
                 return true;
             }
         }
@@ -568,8 +541,8 @@ namespace {
     size_t copySensorTypes(uint8_t (&sensorTypes)[DeviceInfoMaxLength]) {
         size_t count = 0;
         for (size_t index = 0; index < deviceInfoCount; ++index) {
-            if (deviceInfos[index].type != DeviceType::ServoMotor) {
-                sensorTypes[count] = static_cast<uint8_t>(deviceInfos[index].type);
+            if (deviceInfos[index].deviceType != DeviceType::ServoMotor) {
+                sensorTypes[count] = static_cast<uint8_t>(deviceInfos[index].deviceType);
                 ++count;
             }
         }

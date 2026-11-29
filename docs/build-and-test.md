@@ -1,5 +1,32 @@
 # ビルドと検証
 
+## 通信簡略化4-B：機器一覧の型付き復号（2026-11-29）
+
+uroaの[段階別計画](../../uroa/docs/diagram/python/rpc-implementation-plan.md)の4-Bに着手し、[wire.proto](../../uroa/diagram/rpc/wire.proto)から機器一覧の全件復号・検証と共通の登録値型を生成した。main.cppの手書きのレコード長判定・サーボ復号・値検証と型定義を削除し、生成した一時出力が全件成功した場合だけ確定する。空一覧、失敗時の以前の一覧の保持、確定後のSTREAM停止は維持した。
+
+```powershell
+# D:/usr/prj/uroa
+node diagram/rpc/generate.mjs --esp32
+node diagram/rpc/generate.mjs --check --esp32
+
+# D:/usr/prj/esp32/app/diagram-control
+Get-Content platformio.ini
+& C:/Users/hamad/.platformio/penv/Scripts/platformio.exe run
+```
+
+実行直前に現在の`default_envs = supermini_esp32s3`を確認し、別環境を指定せずビルド成功（46.86秒）。既存PlatformIOキャッシュ・ロックを利用した。RAM 59,852 / 327,680バイト、Flash 1,088,717 / 1,310,720バイト。前回からRAMは同じ、Flashは64バイト減少。他環境・XIAO専用カメラ本体は未確認。ドライバー・計測・PWM／I2C処理は変更していない。
+
+取得済みEmscripten 4.0.23と固定tcc資産で共通VM・生成C++も再ビルドし、成功した。diagram-controlで次を実行した。
+
+```powershell
+$env:EMSDK_PYTHON='C:/Users/hamad/.platformio/penv/Scripts/python.exe'
+$env:EM_CONFIG="$env:TEMP/uroa-browser-kernel/emsdk/.emscripten"
+$env:PYTHONDONTWRITEBYTECODE='1'
+& C:/Users/hamad/.platformio/penv/Scripts/python.exe -B browser/build.py --emsdk "$env:TEMP/uroa-browser-kernel/emsdk" --output D:/usr/prj/uroa/public/diagram/runtime/v1
+```
+
+JS／Wasm／assets.jsonに差分はなかった。既存C++ 28配置・TS 25配置の長さ・フィールド位置を変更前と静的に照合し、一致した。Webのverify・集計は[uroaの記録](../../uroa/docs/build-and-test.md)を参照する。テストの作成・実行、ブラウザ・実BLE／Wi-Fi・Upload・実機確認は行っていない。4-Bは進行中で、動的指紋・デバッグ等の残りの通信の移行と、Future等は後続作業。
+
 ## 通信簡略化4-A：返信生成と期限の接続（2026-11-29）
 
 uroaの[段階別計画](../../uroa/docs/diagram/python/rpc-implementation-plan.md)の4-Aの残作業を実装した。[wire.proto](../../uroa/diagram/rpc/wire.proto)から返信の版・予約領域を埋める関数を生成し、受信器・デバッガー・BLE初期Read値へ接続した。無進捗期限は生成した接続表と共通受信器の`expired()`を使う。状態・値・接続世代の所有、mutex／キューとloop()でのVM処理は維持する。

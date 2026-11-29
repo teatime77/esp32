@@ -704,6 +704,58 @@ namespace uroa {
                     return 0;
             }
         }
+        bool readDeviceInfoRecords(const uint8_t *data, size_t length, DeviceInfoRecordsEntry *out, size_t capacity, size_t &outCount) {
+            if (length > 20 || (length && !data) || (capacity && !out)) {
+                return false;
+            }
+            size_t offset = 0;
+            size_t count = 0;
+            while (offset < length) {
+                const uint8_t kind = data[offset];
+                const size_t bytes = DeviceInfoRecordsRecordLength(kind);
+                if (!bytes || bytes > length - offset || count >= capacity || count >= 20) {
+                    return false;
+                }
+                DeviceInfoRecordsEntry entry{};
+                entry.channel = 255;
+                switch (kind) {
+                    case 0: {
+                        const auto packet = readDeviceTag(data + offset);
+                        entry.deviceType = packet.deviceType;
+                        break;
+                    }
+                    case 1: {
+                        const auto packet = readDeviceTag(data + offset);
+                        entry.deviceType = packet.deviceType;
+                        break;
+                    }
+                    case 2: {
+                        const auto packet = readDeviceTag(data + offset);
+                        entry.deviceType = packet.deviceType;
+                        break;
+                    }
+                    case 3: {
+                        const auto packet = readDeviceTag(data + offset);
+                        entry.deviceType = packet.deviceType;
+                        break;
+                    }
+                    case 128: {
+                        const auto packet = readDeviceServo(data + offset);
+                        if (!validDeviceServo(packet)) {
+                            return false;
+                        }
+                        entry.deviceType = packet.deviceType;
+                        entry.channel = packet.channel;
+                        entry.mode = packet.mode;
+                        break;
+                    }
+                }
+                out[count++] = entry;
+                offset += bytes;
+            }
+            outCount = count;
+            return true;
+        }
         size_t TelemetryRecordsRecordLength(uint8_t kind) {
             switch (kind) {
                 case 0:

@@ -84,6 +84,7 @@ const uint32_t generation = bluetooth.generation.load();
 
 - `include/config.h`: ピン、サーボ範囲、UUID、期限、公開の教材設定。
 - `src/main.cpp`: 初期化、16件の指令キュー、接続世代、優先STOP、5秒期限監視、サーボ補間、登録センサー通知、超音波測定タスク。
+- 機器一覧の種別・レコード長・CH／モードの全件復号・検証は生成した`readDeviceInfoRecords()`へ委譲する。mainは成功した型付きの一覧だけを確定し、STREAM停止と機器操作を担当する。ブラウザも登録・通知を型付き値へ接続し、形式の正本は[wire.proto](../../uroa/diagram/rpc/wire.proto)を参照する。
 - `include/bytecode_receiver.h`・`src/bytecode_receiver.cpp`: mutexで排他する分割受信領域、全長・受信位置とコード／PCの意味検証、正常なCOMMITだけをRAMへ確定する処理。追加CRCは使わない。
 - `include/wire_upload.h`・`src/wire_upload.cpp`: `.proto`から生成した接続表でコード・PC一覧の領域確保・連続コピー・封印・無進捗期限を共有する。コードは受信器のmutex内、PC一覧はデバッガーのloop()で操作する。返信は各所有者が生成関数へ値を渡し、版・予約領域を生成側で埋める。
 - `include/network.h`・`src/network.cpp`: 共通WifiNetworkへの設定とコールバックの受け渡し。
