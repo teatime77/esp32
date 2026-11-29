@@ -4,7 +4,7 @@ RPC生成化1〜6では機器一覧・Telemetry・コード転送・デバッグ
 
 教材の通信簡略化の初回改善では、コード・PC一覧・Snapshot・Python RPC登録の追加CRCとデバッグの自動再送を削除した。変更した通信はブラウザとファームウェアを一緒に更新する。長さ・容量・受信位置・世代とコード／PCの意味検証は維持する。通信手順の生成・共通化は[第4段階の計画](../../../uroa/docs/diagram/python/rpc-implementation-plan.md)で継続する。
 
-4-Aの継続作業では、コード・行PC・ステップPCの段階転送の接続表も`.proto`から生成し、[WireUpload](include/wire_upload.h)で領域確保・位置確認・蓄積・封印を共有する。ブラウザの重複した詳細検証を削除し、内容はESP32で採用前に検証する。ID・世代・返信とVM操作は各所有者が担当し、4-A全体は進行中。
+4-Aでは、コード・行PC・ステップPCの転送接続表、結果照合・返信生成・期限を`.proto`から生成し、[WireUpload](include/wire_upload.h)で領域確保・位置確認・蓄積・封印・無進捗期限を共有する。ブラウザの重複した詳細検証を削除し、内容はESP32で採用前に検証する。IDの寿命・接続世代、状態・値の所有とVM操作は各所有者が担当する。4-Aは実装・静的確認・ビルドまで完了し、実通信・実機は未確認。既存機器等への展開は4-Bで行う。
 
 uroaのdiagramからESP32の角度・連続回転サーボとIMUをBLEまたはWi-Fiで操作するアプリ。既存の`uroa/esp32-ble-lab/firmware`をもとに、新しい共通ライブラリーの公開状態APIへ移行した。ESP32 DevKit V1、XIAO ESP32-S3 Sense、ESP32-S3 SuperMiniを対象とし、SenseではWi-Fi接続時にJPEGカメラも使える。
 

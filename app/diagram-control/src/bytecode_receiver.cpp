@@ -218,7 +218,7 @@ void BytecodeReceiver::process(bool connected, ControlSession session) {
         upload_.total = 0;
         dirty_ = true;
     }
-    else if (upload_.receiving && uint32_t(millis() - upload_.lastReceive) > 15000) {
+    else if (upload_.expired(uroa::wire::ProgramUpload)) {
         reject(Timeout);
     }
     else if (upload_.sealed) {
@@ -353,28 +353,22 @@ void BytecodeReceiver::cancelDeployment() {
 }
 
 /**
- * @brief 排他して結果をコピーした後、排他外で配送する。
+ * @brief 排他して結果値を取得し、生成した返信を排他外で配送する。
+ * @details 版・予約領域はmakeTransferResultが宣言どおりに埋める。確定状態と世代は本受信器が所有する。
  */
 void BytecodeReceiver::publishResult() {
-    uroa::wire::TransferResult packet{};
-    packet.version = uroa::wire::TransferResultLayout::versionDefault;
-    packet.frame = MaxFrame;
+    uroa::wire::TransferResult packet;
     ControlSession session;
     if (lock_) {
         xSemaphoreTake(lock_, portMAX_DELAY);
-        packet.code = error_;
-        packet.transfer = transferId_;
-        packet.op = operation_;
-        packet.state = state_;
-        packet.received = upload_.received;
-        packet.revision = programRevision;
+        packet = uroa::wire::makeTransferResult(
+            error_, transferId_, MaxFrame, operation_, state_, upload_.received, programRevision);
         session = session_;
         dirty_ = false;
         xSemaphoreGive(lock_);
     }
     else {
-        packet.code = Memory;
-        packet.state = Failed;
+        packet = uroa::wire::makeTransferResult(Memory, 0, MaxFrame, None, Failed, 0, 0);
     }
     uint8_t result[uroa::wire::TransferResultLayout::ByteLength];
     uroa::wire::writeTransferResult(result, packet);

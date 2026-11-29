@@ -80,9 +80,8 @@ namespace uroa {
             bytecodeResult_ =
                 service->createCharacteristic(config_.bytecodeResultUuid.c_str(), NIMBLE_PROPERTY::READ, 20);
             uint8_t initial[20]{};
-            wire::TransferResult packet{};
-            packet.version = wire::TransferResultLayout::versionDefault;
-            wire::writeTransferResult(initial, packet);
+            // 未開始結果は無効ID・値0。版と予約領域は生成した返信生成関数で埋める。
+            wire::writeTransferResult(initial, wire::makeTransferResult());
             {
                 std::lock_guard<std::mutex> guard(readValueMutex_);
                 std::memcpy(bytecodeResultValue_, initial, sizeof initial);
@@ -99,9 +98,7 @@ namespace uroa {
                 config_.debugEventUuid.c_str(), NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY, 20);
             debugData_ = service->createCharacteristic(config_.debugDataUuid.c_str(), NIMBLE_PROPERTY::READ, 20);
             uint8_t initial[20]{};
-            wire::DebugResult packet{};
-            packet.version = wire::DebugResultLayout::versionDefault;
-            wire::writeDebugResult(initial, packet);
+            wire::writeDebugResult(initial, wire::makeDebugResult());
             debugResult_->setValue(initial, sizeof initial);
             // 初期Eventも同じ版を使い、未開始の状態を返す。
             wire::DebugEvent event{};

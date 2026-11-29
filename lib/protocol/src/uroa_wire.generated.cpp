@@ -676,6 +676,9 @@ namespace uroa {
 }
 namespace uroa {
     namespace wire {
+        bool validDebugResult(const DebugResult &packet) {
+            return (packet.state <= 5) && (packet.reserved == 0);
+        }
         bool validDeviceServo(const DeviceServo &packet) {
             return (packet.channel <= 15) && (packet.mode <= 1);
         }
@@ -758,6 +761,38 @@ namespace uroa {
                 offset += TelemetryRecordsRecordLength(kinds[index]);
             }
             return offset;
+        }
+    }
+}
+namespace uroa {
+    namespace wire {
+        /**
+         * @brief TransferResultの返信を作る。版・予約領域は生成定義で埋め、未開始の値は省略時0。
+         * @param code 機能側が確定した値。
+         * @param transfer 機能側が確定した値。
+         * @param frame 機能側が確定した値。
+         * @param op 機能側が確定した値。
+         * @param state 機能側が確定した値。
+         * @param received 機能側が確定した値。
+         * @param revision 機能側が確定した値。
+         * @return 符号化する返信。
+         */
+        TransferResult makeTransferResult(uint8_t code, uint16_t transfer, uint16_t frame, uint8_t op, uint8_t state, uint32_t received, uint32_t revision) {
+            return {3, code, transfer, frame, op, state, received, revision, 0};
+        }
+        /**
+         * @brief DebugResultの返信を作る。版・予約領域は生成定義で埋め、未開始の値は省略時0。
+         * @param op 機能側が確定した値。
+         * @param request 機能側が確定した値。
+         * @param code 機能側が確定した値。
+         * @param state 機能側が確定した値。
+         * @param revision 機能側が確定した値。
+         * @param value 機能側が確定した値。
+         * @param extra 機能側が確定した値。
+         * @return 符号化する返信。
+         */
+        DebugResult makeDebugResult(uint8_t op, uint16_t request, uint8_t code, uint8_t state, uint32_t revision, uint32_t value, uint32_t extra) {
+            return {2, op, request, code, state, 0, revision, value, extra};
         }
     }
 }

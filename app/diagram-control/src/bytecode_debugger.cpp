@@ -138,7 +138,7 @@ void BytecodeDebugger::process(bool enabled, ControlSession session) {
         cancelTransfer();
         reply(Busy);
     }
-    if (upload_.receiving && uint32_t(millis() - upload_.lastReceive) > 5000) {
+    if (upload_.expired(uroa::wire::BreakpointsUpload)) {
         cancelTransfer();
         reply(Timeout);
     }
@@ -212,13 +212,14 @@ bool BytecodeDebugger::installDeployment() {
 
 /**
  * @brief 要求ACKをReadへ公開する。
+ * @details 版・予約領域は生成したmakeDebugResultで埋め、操作の結果値とVM状態だけを渡す。
  * @param code 結果。
  * @param value 操作別値。
  * @param extra 操作別値。
  */
 void BytecodeDebugger::reply(Code code, uint32_t value, uint32_t extra) {
-    const uroa::wire::DebugResult packet{uroa::wire::DebugResultLayout::versionDefault, operation_, requestId_,
-        static_cast<uint8_t>(code), static_cast<uint8_t>(vm_.state), 0, receiver_.programRevision, value, extra};
+    const auto packet = uroa::wire::makeDebugResult(operation_, requestId_, static_cast<uint8_t>(code),
+        static_cast<uint8_t>(vm_.state), receiver_.programRevision, value, extra);
     uint8_t result[uroa::wire::DebugResultLayout::ByteLength];
     uroa::wire::writeDebugResult(result, packet);
     transport_.publishDebugResult(result, sizeof result, session_);

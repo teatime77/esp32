@@ -249,6 +249,7 @@ namespace uroa {
             static constexpr size_t received = 8; ///< フィールド位置。
             static constexpr size_t revision = 12; ///< フィールド位置。
             static constexpr size_t reserved = 16; ///< フィールド位置。
+            static constexpr uint32_t reservedDefault = 0; ///< 宣言した既定値。
         };
         /**
          * @brief 復号値。bytesは受信バッファーを借用し、直接構造体を送らない。
@@ -407,7 +408,9 @@ namespace uroa {
             static constexpr size_t request = 2; ///< フィールド位置。
             static constexpr size_t code = 4; ///< フィールド位置。
             static constexpr size_t state = 5; ///< フィールド位置。
+            static constexpr uint32_t stateMax = 5; ///< 宣言した範囲・予約値。
             static constexpr size_t reserved = 6; ///< フィールド位置。
+            static constexpr uint32_t reservedDefault = 0; ///< 宣言した既定値。
             static constexpr size_t revision = 8; ///< フィールド位置。
             static constexpr size_t value = 12; ///< フィールド位置。
             static constexpr size_t extra = 16; ///< フィールド位置。
@@ -1005,6 +1008,12 @@ namespace uroa {
          * @param packet 復号した値。
          * @return wire上の値が有効ならtrue。
          */
+        bool validDebugResult(const DebugResult &packet);
+        /**
+         * @brief 生成元の固定値・範囲・予約値を検査する。
+         * @param packet 復号した値。
+         * @return wire上の値が有効ならtrue。
+         */
         bool validDeviceServo(const DeviceServo &packet);
         /**
          * @brief 生成元の固定値・範囲・予約値を検査する。
@@ -1082,9 +1091,40 @@ namespace uroa {
             uint8_t offsetOffset; ///< offsetOffsetの宣言値。
             uint8_t unitBytes; ///< unitBytesの宣言値。
             bool acknowledgeEach; ///< acknowledgeEachの宣言値。
+            uint32_t receiveTimeoutMs; ///< receiveTimeoutMsの宣言値。
+            uint32_t replyTimeoutMs; ///< replyTimeoutMsの宣言値。
+            uint32_t pollIntervalMs; ///< pollIntervalMsの宣言値。
         };
-        constexpr UploadLayout ProgramUpload{1, 2, 3, 4, 10, 10, 10, 6, 6, 1, false}; ///< Programの段階転送。
-        constexpr UploadLayout BreakpointsUpload{1, 2, 3, 6, 8, 12, 12, 8, 8, 2, true}; ///< Breakpointsの段階転送。
-        constexpr UploadLayout PointsUpload{7, 8, 9, 6, 8, 12, 12, 8, 8, 2, true}; ///< Pointsの段階転送。
+        constexpr UploadLayout ProgramUpload{1, 2, 3, 4, 10, 10, 10, 6, 6, 1, false, 15000, 10000, 20}; ///< Programの段階転送。
+        constexpr UploadLayout BreakpointsUpload{1, 2, 3, 6, 8, 12, 12, 8, 8, 2, true, 5000, 2500, 8}; ///< Breakpointsの段階転送。
+        constexpr UploadLayout PointsUpload{7, 8, 9, 6, 8, 12, 12, 8, 8, 2, true, 5000, 2500, 8}; ///< Pointsの段階転送。
+    }
+}
+namespace uroa {
+    namespace wire {
+        /**
+         * @brief TransferResultの返信を作る。版・予約領域は生成定義で埋め、未開始の値は省略時0。
+         * @param code 機能側が確定した値。
+         * @param transfer 機能側が確定した値。
+         * @param frame 機能側が確定した値。
+         * @param op 機能側が確定した値。
+         * @param state 機能側が確定した値。
+         * @param received 機能側が確定した値。
+         * @param revision 機能側が確定した値。
+         * @return 符号化する返信。
+         */
+        TransferResult makeTransferResult(uint8_t code = 0, uint16_t transfer = 0, uint16_t frame = 0, uint8_t op = 0, uint8_t state = 0, uint32_t received = 0, uint32_t revision = 0);
+        /**
+         * @brief DebugResultの返信を作る。版・予約領域は生成定義で埋め、未開始の値は省略時0。
+         * @param op 機能側が確定した値。
+         * @param request 機能側が確定した値。
+         * @param code 機能側が確定した値。
+         * @param state 機能側が確定した値。
+         * @param revision 機能側が確定した値。
+         * @param value 機能側が確定した値。
+         * @param extra 機能側が確定した値。
+         * @return 符号化する返信。
+         */
+        DebugResult makeDebugResult(uint8_t op = 0, uint16_t request = 0, uint8_t code = 0, uint8_t state = 0, uint32_t revision = 0, uint32_t value = 0, uint32_t extra = 0);
     }
 }

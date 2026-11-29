@@ -69,6 +69,13 @@ uroa::wire::TransferCode::Value WireUpload::accept(
 }
 
 /**
+ * @copydoc WireUpload::expired
+ */
+bool WireUpload::expired(const uroa::wire::UploadLayout &layout) const {
+    return receiving && uint32_t(millis() - lastReceive) > layout.receiveTimeoutMs;
+}
+
+/**
  * @copydoc WireUpload::cancel
  */
 void WireUpload::cancel() {
