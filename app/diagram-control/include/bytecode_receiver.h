@@ -11,6 +11,7 @@
 #include <freertos/semphr.h>
 #include "control_session.h"
 #include "bytecode_format.h"
+#include "wire_upload.h"
 
 /**
  * @brief 通信タスクは受信領域の確保・コピーだけ、loop()はコード・PCの検証と確定を行う。
@@ -102,17 +103,12 @@ class BytecodeReceiver {
     std::function<void(const uint8_t *, size_t, const ControlSession &)>
         publish_; ///< begin()で登録するResult配送先。受信器のmutexを解放してから呼ぶ。
     std::function<bool(const ControlSession &)> current_; ///< begin()で登録する現接続の照合処理。受信時と確定時に呼ぶ。
-    std::unique_ptr<uint8_t[]> pending_; ///< 通信タスクが蓄積する未確定バンドルの所有領域。mutexで保護する。
+    WireUpload upload_; ///< コードとPC一覧の共通受信領域。mutexで保護する。
     ControlSession session_{}; ///< 受信中の通信経路と接続世代。変更時は未完了受信を破棄する。
     uint16_t transferId_ = 0; ///< 現接続で採用した転送ID。新しいBEGINと旧転送を区別する。
     uint16_t sequence_ = 0; ///< 最後に受理したフレームの連番。次の受信が直後の番号かを検査する。
     uint8_t operation_ = 0; ///< 最後に受理した操作番号。publishResult()がResultへ格納する。
     uint8_t state_ = 0; ///< Resultの状態番号。0=待機、1=受信、2=保持完了、3=失敗、4=開始完了。
     Code error_ = Code::Ok; ///< 現在の転送で最初に生じたエラー。reject()が後続エラーによる上書きを防ぐ。
-    uint32_t received_ = 0; ///< バンドルへコピー済みのバイト数。DATAのoffsetとCOMMIT時に照合する。
-    uint32_t total_ = 0; ///< BEGINで指定されたバンドル全体のバイト数。MaxBundle以下に制限する。
-    uint32_t lastReceive_ = 0; ///< 最後に受理したBEGIN/DATAのmillis。process()が15秒の期限を監視する。
-    bool receiving_ = false; ///< BEGIN後、COMMIT前の段階受信中か。mutex内で更新する。
-    bool sealed_ = false; ///< COMMIT受理後の全体検証待ち。loop()のprocess()が取り出して解除する。
     bool dirty_ = true; ///< Resultの再公開が必要か。状態更新時に立て、publishResult()が解除する。
 };

@@ -337,64 +337,6 @@ namespace uroa {
         DebugHeader readDebugHeader(const uint8_t *data);
 
         /**
-         * @brief DebugBeginの既存wire配置。
-         */
-        struct DebugBeginLayout {
-            static constexpr size_t ByteLength = 12; ///< 固定領域の長さ。
-            static constexpr size_t version = 0; ///< フィールド位置。
-            static constexpr uint32_t versionDefault = 2; ///< 宣言した既定値。
-            static constexpr size_t op = 1; ///< フィールド位置。
-            static constexpr size_t request = 2; ///< フィールド位置。
-            static constexpr size_t revision = 4; ///< フィールド位置。
-            static constexpr size_t count = 8; ///< フィールド位置。
-        };
-        /**
-         * @brief 復号値。bytesは受信バッファーを借用し、直接構造体を送らない。
-         */
-        struct DebugBegin {
-            uint8_t version; ///< wire上の値。
-            uint8_t op; ///< wire上の値。
-            uint16_t request; ///< wire上の値。
-            uint32_t revision; ///< wire上の値。
-            uint32_t count; ///< wire上の値。
-        };
-        /**
-         * @brief 検査済み領域を復号する。
-         * @param data 12バイト以上の領域。
-         * @return bytesはdataと同じ寿命の借用。
-         */
-        DebugBegin readDebugBegin(const uint8_t *data);
-
-        /**
-         * @brief DebugDataの既存wire配置。
-         */
-        struct DebugDataLayout {
-            static constexpr size_t ByteLength = 12; ///< 固定領域の長さ。
-            static constexpr size_t version = 0; ///< フィールド位置。
-            static constexpr uint32_t versionDefault = 2; ///< 宣言した既定値。
-            static constexpr size_t op = 1; ///< フィールド位置。
-            static constexpr size_t request = 2; ///< フィールド位置。
-            static constexpr size_t revision = 4; ///< フィールド位置。
-            static constexpr size_t index = 8; ///< フィールド位置。
-        };
-        /**
-         * @brief 復号値。bytesは受信バッファーを借用し、直接構造体を送らない。
-         */
-        struct DebugData {
-            uint8_t version; ///< wire上の値。
-            uint8_t op; ///< wire上の値。
-            uint16_t request; ///< wire上の値。
-            uint32_t revision; ///< wire上の値。
-            uint32_t index; ///< wire上の値。
-        };
-        /**
-         * @brief 検査済み領域を復号する。
-         * @param data 12バイト以上の領域。
-         * @return bytesはdataと同じ寿命の借用。
-         */
-        DebugData readDebugData(const uint8_t *data);
-
-        /**
          * @brief DebugChunkの既存wire配置。
          */
         struct DebugChunkLayout {
@@ -1121,5 +1063,28 @@ namespace uroa {
          * @return 不正なら0で出力を変えない。
          */
         size_t writeTelemetryRecords(uint8_t *out, size_t capacity, const TelemetryHeader &header, const uint8_t *kinds, size_t count, const TelemetryRecordsValues &values);
+    }
+}
+namespace uroa {
+    namespace wire {
+        /**
+         * @brief 共通転送の操作・領域・位置単位。値は.protoから生成する。
+         */
+        struct UploadLayout {
+            uint8_t begin; ///< beginの宣言値。
+            uint8_t data; ///< dataの宣言値。
+            uint8_t commit; ///< commitの宣言値。
+            uint8_t abort; ///< abortの宣言値。
+            uint8_t headerLength; ///< headerLengthの宣言値。
+            uint8_t beginLength; ///< beginLengthの宣言値。
+            uint8_t dataLength; ///< dataLengthの宣言値。
+            uint8_t sizeOffset; ///< sizeOffsetの宣言値。
+            uint8_t offsetOffset; ///< offsetOffsetの宣言値。
+            uint8_t unitBytes; ///< unitBytesの宣言値。
+            bool acknowledgeEach; ///< acknowledgeEachの宣言値。
+        };
+        constexpr UploadLayout ProgramUpload{1, 2, 3, 4, 10, 10, 10, 6, 6, 1, false}; ///< Programの段階転送。
+        constexpr UploadLayout BreakpointsUpload{1, 2, 3, 6, 8, 12, 12, 8, 8, 2, true}; ///< Breakpointsの段階転送。
+        constexpr UploadLayout PointsUpload{7, 8, 9, 6, 8, 12, 12, 8, 8, 2, true}; ///< Pointsの段階転送。
     }
 }

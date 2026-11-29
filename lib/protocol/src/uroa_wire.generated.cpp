@@ -130,45 +130,7 @@ namespace uroa {
             return packet;
         }
 
-        /**
-         * @brief 検査済み固定領域を復号する。
-         * @param data 入力領域。
-         * @return 値と借用bytes。
-         */
-        DebugBegin readDebugBegin(const uint8_t *data) {
-            DebugBegin packet{};
-            const uint32_t versionValue = (static_cast<uint32_t>(data[0]));
-            packet.version = static_cast<uint8_t>(versionValue);
-            const uint32_t opValue = (static_cast<uint32_t>(data[1]));
-            packet.op = static_cast<uint8_t>(opValue);
-            const uint32_t requestValue = (static_cast<uint32_t>(data[2])) | (static_cast<uint32_t>(data[3]) << 8);
-            packet.request = static_cast<uint16_t>(requestValue);
-            const uint32_t revisionValue = (static_cast<uint32_t>(data[4])) | (static_cast<uint32_t>(data[5]) << 8) | (static_cast<uint32_t>(data[6]) << 16) | (static_cast<uint32_t>(data[7]) << 24);
-            packet.revision = static_cast<uint32_t>(revisionValue);
-            const uint32_t countValue = (static_cast<uint32_t>(data[8])) | (static_cast<uint32_t>(data[9]) << 8) | (static_cast<uint32_t>(data[10]) << 16) | (static_cast<uint32_t>(data[11]) << 24);
-            packet.count = static_cast<uint32_t>(countValue);
-            return packet;
-        }
 
-        /**
-         * @brief 検査済み固定領域を復号する。
-         * @param data 入力領域。
-         * @return 値と借用bytes。
-         */
-        DebugData readDebugData(const uint8_t *data) {
-            DebugData packet{};
-            const uint32_t versionValue = (static_cast<uint32_t>(data[0]));
-            packet.version = static_cast<uint8_t>(versionValue);
-            const uint32_t opValue = (static_cast<uint32_t>(data[1]));
-            packet.op = static_cast<uint8_t>(opValue);
-            const uint32_t requestValue = (static_cast<uint32_t>(data[2])) | (static_cast<uint32_t>(data[3]) << 8);
-            packet.request = static_cast<uint16_t>(requestValue);
-            const uint32_t revisionValue = (static_cast<uint32_t>(data[4])) | (static_cast<uint32_t>(data[5]) << 8) | (static_cast<uint32_t>(data[6]) << 16) | (static_cast<uint32_t>(data[7]) << 24);
-            packet.revision = static_cast<uint32_t>(revisionValue);
-            const uint32_t indexValue = (static_cast<uint32_t>(data[8])) | (static_cast<uint32_t>(data[9]) << 8) | (static_cast<uint32_t>(data[10]) << 16) | (static_cast<uint32_t>(data[11]) << 24);
-            packet.index = static_cast<uint32_t>(indexValue);
-            return packet;
-        }
 
         /**
          * @brief 検査済み固定領域を復号する。
@@ -645,7 +607,6 @@ namespace uroa {
             packet.mode = static_cast<uint8_t>(modeValue);
             return packet;
         }
-
 
 
 

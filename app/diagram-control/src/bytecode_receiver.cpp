@@ -4,7 +4,7 @@
  * @details 通信の中心契約はuroa/diagram/ts/ble-wifi/bytecode-transfer.ts先頭。
  * 受信領域の確保・コピーは通信タスクでmutex排他し、命令検証・確定はloop()で行う。
  * 確定コードはRAMへ保持し、Flash保存は行わない。
- * フレーム・Bundle・Resultの固定領域はwire.protoの生成codecを使う。
+ * フレーム・Bundle・Resultと段階転送の接続表はwire.protoから生成し、wire_upload.cppへ蓄積を委譲する。
  * コード本体の命令検証・受信位置・所有権と検証後の確定を扱う。通信CRCと自動再送は持たない。
  */
 #include <uroa_wire.generated.h>
@@ -111,9 +111,7 @@ void BytecodeReceiver::reject(Code code) {
     if (error_ == Ok) {
         error_ = code;
     }
-    pending_.reset();
-    receiving_ = false;
-    sealed_ = false;
+    upload_.cancel();
     state_ = Failed;
     dirty_ = true;
 }
@@ -133,12 +131,10 @@ void BytecodeReceiver::enqueue(const uint8_t *data, size_t length, ControlSessio
     }
     xSemaphoreTake(lock_, portMAX_DELAY);
     if (session.source != session_.source || session.generation != session_.generation) {
-        pending_.reset();
+        upload_.cancel();
         session_ = session;
         transferId_ = 0;
         error_ = Ok;
-        receiving_ = false;
-        sealed_ = false;
         state_ = Idle;
     }
     if (length < uroa::wire::TransferHeaderLayout::ByteLength || length > MaxFrame ||
@@ -153,59 +149,43 @@ void BytecodeReceiver::enqueue(const uint8_t *data, size_t length, ControlSessio
     const uint16_t seq = header.sequence;
     const uint32_t pos = header.position;
     if (op == Begin && id > transferId_ && seq == 1 && !deploymentPending) {
-        pending_.reset();
+        upload_.cancel();
         transferId_ = id;
         sequence_ = 1;
         operation_ = Begin;
         error_ = Ok;
-        received_ = 0;
-        total_ = pos;
+        upload_.received = 0;
+        upload_.total = pos;
         state_ = Receiving;
-        sealed_ = false;
-        receiving_ = false;
-        if (length != uroa::wire::TransferHeaderLayout::ByteLength ||
-            pos < uroa::wire::BundleHeaderLayout::ByteLength || pos > MaxBundle) {
-            reject(Range);
-        }
-        else {
-            pending_.reset(new (std::nothrow) uint8_t[pos]);
-            if (!pending_) {
-                reject(Memory);
-            }
-            else {
-                receiving_ = true;
-                lastReceive_ = millis();
-            }
+        const Code result = pos < uroa::wire::BundleHeaderLayout::ByteLength
+            ? Range
+            : upload_.accept(uroa::wire::ProgramUpload, op, data, length, MaxBundle);
+        if (result != Ok) {
+            reject(result);
         }
         dirty_ = true;
         xSemaphoreGive(lock_);
         return;
     }
     // 古い転送と同じCOMMITの重複は処理せず、確定した結果を維持する。
-    if (id != transferId_ || error_ != Ok || (!receiving_ && op == Commit) || sealed_) {
+    if (id != transferId_ || error_ != Ok || (!upload_.receiving && op == Commit) || upload_.sealed) {
         xSemaphoreGive(lock_);
         return;
     }
-    if (!receiving_ || seq != uint16_t(sequence_ + 1)) {
+    if (!upload_.receiving || seq != uint16_t(sequence_ + 1)) {
         reject(Order);
     }
     else {
         sequence_ = seq;
         operation_ = op;
-        if (op == Data && length > uroa::wire::TransferHeaderLayout::ByteLength && pos == received_ &&
-            length - uroa::wire::TransferHeaderLayout::ByteLength <= total_ - received_) {
-            std::memcpy(pending_.get() + received_, data + uroa::wire::TransferHeaderLayout::ByteLength,
-                length - uroa::wire::TransferHeaderLayout::ByteLength);
-            received_ += length - uroa::wire::TransferHeaderLayout::ByteLength;
-            lastReceive_ = millis();
-        }
-        else if (op == Commit && length == uroa::wire::TransferHeaderLayout::ByteLength && pos == total_ &&
-            received_ == total_) {
-            sealed_ = true;
-            receiving_ = false;
-        }
-        else if (op == Abort && length == uroa::wire::TransferHeaderLayout::ByteLength && pos == 0) {
+        if (op == Abort && length == uroa::wire::TransferHeaderLayout::ByteLength && pos == 0) {
             reject(Start);
+        }
+        else if (op == Data || op == Commit) {
+            const Code result = upload_.accept(uroa::wire::ProgramUpload, op, data, length, MaxBundle);
+            if (result != Ok) {
+                reject(result);
+            }
         }
         else {
             reject(Order);
@@ -226,9 +206,7 @@ void BytecodeReceiver::process(bool connected, ControlSession session) {
     }
     xSemaphoreTake(lock_, portMAX_DELAY);
     if (!connected || session.source != session_.source || session.generation != session_.generation) {
-        pending_.reset();
-        receiving_ = false;
-        sealed_ = false;
+        upload_.cancel();
         deploymentPending = false;
         session_ = session;
         transferId_ = 0;
@@ -236,15 +214,15 @@ void BytecodeReceiver::process(bool connected, ControlSession session) {
         error_ = Ok;
         state_ = Idle;
         operation_ = None;
-        received_ = 0;
-        total_ = 0;
+        upload_.received = 0;
+        upload_.total = 0;
         dirty_ = true;
     }
-    else if (receiving_ && uint32_t(millis() - lastReceive_) > 15000) {
+    else if (upload_.receiving && uint32_t(millis() - upload_.lastReceive) > 15000) {
         reject(Timeout);
     }
-    else if (sealed_) {
-        sealed_ = false;
+    else if (upload_.sealed) {
+        upload_.sealed = false;
         const Code result = adopt();
         if (result != Ok) {
             reject(result);
@@ -301,7 +279,7 @@ bool BytecodeReceiver::validatePcs(const uint8_t *image, size_t imageLength, con
  * @details 確定バッファ先頭へコードを移し、末尾PC列も同じ所有領域に保持する。
  */
 BytecodeReceiver::Code BytecodeReceiver::adopt() {
-    const uint8_t *p = pending_.get();
+    const uint8_t *p = upload_.bytes.get();
     // BEGINでヘッダーを収める全長を確認し、全バイト受信後にだけ呼ぶ。
     const auto header = uroa::wire::readBundleHeader(p);
     const uint32_t length = header.length;
@@ -312,7 +290,7 @@ BytecodeReceiver::Code BytecodeReceiver::adopt() {
         header.version != uroa::wire::BundleHeaderLayout::versionDefault || header.flags > 1 || length < 16 ||
         length > MaxLength || bpCount > uroa::wire::ProgramBundleLimits::Breakpoints ||
         pointsCount > uroa::wire::ProgramBundleLimits::Points ||
-        uint64_t(pcOffset) + uint64_t(bpCount + pointsCount) * 2 != total_) {
+        uint64_t(pcOffset) + uint64_t(bpCount + pointsCount) * 2 != upload_.total) {
         return Format;
     }
     const Code valid = validate(p + uroa::wire::BundleHeaderLayout::ByteLength, length);
@@ -328,8 +306,8 @@ BytecodeReceiver::Code BytecodeReceiver::adopt() {
     breakpointCount = bpCount;
     stepCount = pointsCount;
     // ESP32はlittle endian。new[]先頭+偶数offsetのPC列はuint16_tとして整列する。
-    std::memmove(pending_.get(), p + uroa::wire::BundleHeaderLayout::ByteLength, length);
-    program = std::move(pending_);
+    std::memmove(upload_.bytes.get(), p + uroa::wire::BundleHeaderLayout::ByteLength, length);
+    program = std::move(upload_.bytes);
     breakpoints = reinterpret_cast<const uint16_t *>(program.get() + pcOffset);
     stepPoints = breakpoints + bpCount;
     ++programRevision;
@@ -367,7 +345,7 @@ void BytecodeReceiver::cancelDeployment() {
         return;
     }
     xSemaphoreTake(lock_, portMAX_DELAY);
-    if (receiving_ || sealed_ || deploymentPending) {
+    if (upload_.receiving || upload_.sealed || deploymentPending) {
         deploymentPending = false;
         reject(Start);
     }
@@ -388,7 +366,7 @@ void BytecodeReceiver::publishResult() {
         packet.transfer = transferId_;
         packet.op = operation_;
         packet.state = state_;
-        packet.received = received_;
+        packet.received = upload_.received;
         packet.revision = programRevision;
         session = session_;
         dirty_ = false;

@@ -117,12 +117,8 @@ class BytecodeDebugger {
     uint8_t event_[uroa::wire::DebugEventLayout::
             ByteLength]{}; ///< 最後に配送した20バイトの状態イベント。publishState()が重複を除く。
     uint32_t lastProgressMs_ = 0; ///< RunningのPC・命令数を最大1秒に1回公開する。
-    bool receiving_ = false; ///< PC一覧の段階受信中か。handle()が開始し、確定・取消・期限切れで解除する。
-    bool pointsTransfer_ = false; ///< 7/8/9ではステップ停止点、それ以外は行ブレークポイント。
-    std::unique_ptr<uint16_t[]> pending_; ///< 確定前のPC列の所有領域。handle()が受信し、cancelTransfer()が解放する。
-    uint32_t count_ = 0; ///< 開始要求で指定されたPC総数。行停止点とステップ停止点で上限が異なる。
-    uint32_t received_ = 0; ///< pending_へ順番にコピー済みのPC数。次の受信位置の検査にも使う。
-    uint32_t lastReceive_ = 0; ///< 直前のPC一覧受信時刻（millis）。process()が5秒の期限を監視する。
+    WireUpload upload_; ///< loop()で操作するPC一覧の共通受信領域。
+    bool pointsTransfer_ = false; ///< 行ブレークポイントとステップ停止点を区別する。
     uint32_t stopId_ = 0; ///< 接続をまたいでも再利用しない。周回時は取得を拒否する。
     bool snapshotAttempted_ = false; ///< 現在の一時停止についてSnapshot確保を一度試したか。再試行を抑止する。
     std::unique_ptr<uint8_t[]> snapshot_; ///< 一時停止時の不変Snapshotの所有領域。再開・Stop・接続変更で破棄する。

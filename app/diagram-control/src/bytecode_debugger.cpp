@@ -4,7 +4,8 @@
  * @details バイト単位の共通仕様はuroa/diagram/ts/ble-wifi/debug-protocol.tsを参照する。
  * lib/bleとlib/wifiはコピーだけ、main.cppはloop()の順序、bytecode_vm.cppは停止と値の直列化を担当する。
  * 行からPCへの変換はdiagramの生成器が担当する。
- * 要求・結果・Eventはwire.protoの生成codecを使い、PC・programRevision・停止IDを照合する。
+ * 要求・結果・Eventと転送の接続表はwire.protoから生成し、wire_upload.cppへ蓄積を委譲する。
+ * PC・programRevision・停止IDは機能側で照合する。
  * Control/Result version=2、Event version=3。追加CRCと自動再送・直前要求コピーは持たない。
  */
 #include <uroa_wire.generated.h>
@@ -60,11 +61,8 @@ void BytecodeDebugger::enqueue(const uint8_t *data, size_t length, ControlSessio
  * @brief 段階受信だけを破棄する。
  */
 void BytecodeDebugger::cancelTransfer() {
-    receiving_ = false;
+    upload_.cancel();
     pointsTransfer_ = false;
-    pending_.reset();
-    count_ = 0;
-    received_ = 0;
 }
 
 /**
@@ -140,7 +138,7 @@ void BytecodeDebugger::process(bool enabled, ControlSession session) {
         cancelTransfer();
         reply(Busy);
     }
-    if (receiving_ && uint32_t(millis() - lastReceive_) > 5000) {
+    if (upload_.receiving && uint32_t(millis() - upload_.lastReceive) > 5000) {
         cancelTransfer();
         reply(Timeout);
     }
@@ -161,6 +159,9 @@ void BytecodeDebugger::process(bool enabled, ControlSession session) {
  * プログラム世代は変えない。ステップ用の転送ではVMの独立した停止点表へ設定する。
  */
 bool BytecodeDebugger::applyBreakpoints() {
+    const uint32_t count = upload_.total / uroa::wire::PcLayout::ByteLength;
+    // ESP32はlittle endian。new[]の領域はuint16_tにも整列し、生成codecのPC列をそのまま借用する。
+    const auto *pcs = reinterpret_cast<const uint16_t *>(upload_.bytes.get());
     uint32_t length = 0;
     uint8_t *bytes = code(length);
     if (!bytes) {
@@ -170,23 +171,23 @@ bool BytecodeDebugger::applyBreakpoints() {
     for (uint32_t pc = 0; pc < length;) {
         const uint8_t opcode = bytes[pc] & BytecodeFormat::OpcodeMask;
         const uint32_t size = BytecodeFormat::instructionLength(opcode);
-        if (size == 0 || size > length - pc || (selected < count_ && pending_[selected] < pc)) {
+        if (size == 0 || size > length - pc || (selected < count && pcs[selected] < pc)) {
             return false;
         }
-        if (selected < count_ && pending_[selected] == pc) {
+        if (selected < count && pcs[selected] == pc) {
             ++selected;
         }
         pc += size;
     }
-    if (selected != count_ || !transport_.isCurrent(session_)) {
+    if (selected != count || !transport_.isCurrent(session_)) {
         return false;
     }
     if (pointsTransfer_) {
-        return vm_.configureDebugPoints(pending_.get(), count_, bytes, length);
+        return vm_.configureDebugPoints(pcs, count, bytes, length);
     }
     clearFlags();
-    for (uint32_t index = 0; index < count_; ++index) {
-        bytes[pending_[index]] |= BytecodeFormat::BreakpointFlag;
+    for (uint32_t index = 0; index < count; ++index) {
+        bytes[pcs[index]] |= BytecodeFormat::BreakpointFlag;
     }
     return true;
 }
@@ -289,7 +290,7 @@ void BytecodeDebugger::handle(const Request &request) {
             return;
         }
         const uint32_t selectedStop = uroa::wire::readDebugExecute(data).stopId;
-        if (receiving_ || vm_.state != BytecodeVM::State::Paused || !snapshot_ || selectedStop != stopId_) {
+        if (upload_.receiving || vm_.state != BytecodeVM::State::Paused || !snapshot_ || selectedStop != stopId_) {
             reply(Stale);
             return;
         }
@@ -308,75 +309,30 @@ void BytecodeDebugger::handle(const Request &request) {
         reply(Busy);
         return;
     }
-    const uint8_t transferOperation = operation_ >= PointsBegin ? operation_ - (PointsBegin - Begin) : operation_;
-    if (transferOperation == Begin) {
-        if (request.length != uroa::wire::DebugBeginLayout::ByteLength) {
-            reply(Invalid);
-            return;
-        }
-        const auto begin = uroa::wire::readDebugBegin(data);
-        const uint32_t count = begin.count;
-        if (count > (operation_ == PointsBegin ? uroa::wire::ProgramBundleLimits::Points
-                                               : uroa::wire::ProgramBundleLimits::Breakpoints)) {
-            reply(Range);
-            return;
-        }
-        std::unique_ptr<uint16_t[]> pending;
-        if (count) {
-            pending.reset(new (std::nothrow) uint16_t[count]);
-            if (!pending) {
-                reply(Memory);
-                return;
-            }
-        }
+    const bool points = operation_ >= PointsBegin;
+    const auto &layout = points ? uroa::wire::PointsUpload : uroa::wire::BreakpointsUpload;
+    if (operation_ != layout.begin && pointsTransfer_ != points) {
+        reply(Order);
+        return;
+    }
+    const size_t maximum =
+        (points ? uroa::wire::ProgramBundleLimits::Points : uroa::wire::ProgramBundleLimits::Breakpoints) *
+        uroa::wire::PcLayout::ByteLength;
+    const Code result = static_cast<Code>(upload_.accept(layout, operation_, data, request.length, maximum));
+    if (result != Ok) {
+        reply(result);
+        return;
+    }
+    pointsTransfer_ = points;
+    if (upload_.sealed) {
+        const uint32_t accepted = upload_.total / uroa::wire::PcLayout::ByteLength;
+        const bool applied = applyBreakpoints();
         cancelTransfer();
-        pointsTransfer_ = operation_ == PointsBegin;
-        pending_ = std::move(pending);
-        count_ = count;
-        receiving_ = true;
-        lastReceive_ = millis();
-        reply(Ok);
-        return;
+        reply(applied ? Ok : Invalid, applied ? accepted : 0);
     }
-    if (!receiving_ || pointsTransfer_ != (operation_ >= PointsBegin)) {
-        reply(Order);
-        return;
+    else {
+        reply(Ok, operation_ == layout.begin ? 0 : upload_.received / uroa::wire::PcLayout::ByteLength);
     }
-    if (transferOperation == Data) {
-        if (request.length < uroa::wire::DebugDataLayout::ByteLength + uroa::wire::PcLayout::ByteLength ||
-            request.length > uroa::wire::DebugHeaderLayout::ByteLength + uroa::wire::DebugFrameLimits::Payload ||
-            (request.length - uroa::wire::DebugDataLayout::ByteLength) % 2 != 0) {
-            reply(Format);
-            return;
-        }
-        const uint32_t count = (request.length - uroa::wire::DebugDataLayout::ByteLength) / 2;
-        if (uroa::wire::readDebugData(data).index != received_ || count > count_ - received_) {
-            reply(Order);
-            return;
-        }
-        for (uint32_t index = 0; index < count; ++index) {
-            const uint16_t pc = uroa::wire::readPc(
-                data + uroa::wire::DebugDataLayout::ByteLength + index * uroa::wire::PcLayout::ByteLength)
-                                    .value;
-            if (received_ && pc <= pending_[received_ - 1]) {
-                cancelTransfer();
-                reply(Order);
-                return;
-            }
-            pending_[received_++] = pc;
-        }
-        lastReceive_ = millis();
-        reply(Ok, received_);
-        return;
-    }
-    if (request.length != uroa::wire::DebugHeaderLayout::ByteLength || received_ != count_) {
-        reply(Order);
-        return;
-    }
-    const uint32_t accepted = count_;
-    const Code result = applyBreakpoints() ? Ok : Invalid;
-    cancelTransfer();
-    reply(result, result == Ok ? accepted : 0);
 }
 
 /**
