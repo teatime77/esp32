@@ -8,7 +8,9 @@ RPC生成化1〜6では機器一覧・Telemetry・コード転送・デバッグ
 
 4-Bの初回改善では、機器一覧の全件復号・検証を生成処理へ置換した。main.cppは生成した型付きの一時出力が全件成功した場合だけ一覧を確定し、STREAMを停止する。ブラウザのブロックも登録情報・測定値の受渡しだけを行い、バイト処理を持たない。4-B全体は進行中で、残作業と未確認範囲は計画・検証記録を参照する。
 
-4-Bの継続作業ではPython RPC登録を同じ転送接続表・共通受信器へ接続し、既存の固定登録バッファーを借用する形にした。Result／要求Eventの照合と返信生成も宣言へ集約した。動的指紋の整理、操作別振分け・Snapshot等は残作業で、Future等は未着手。通信の正本は[rpc-protocol.ts](../../../uroa/diagram/ts/ble-wifi/rpc-protocol.ts)と[wire.proto](../../../uroa/diagram/rpc/wire.proto)、今回の確認範囲は[検証記録](../../docs/build-and-test.md)を参照する。
+4-Bの継続作業ではPython RPC登録を同じ転送接続表・共通受信器へ接続し、既存の固定登録バッファーを借用する形にした。Result／要求Eventの照合と返信生成も宣言へ集約した。その後、動的署名のハッシュ生成・転送・照合を削除し、RPC表を同じ接続の次のVM開始へ1回だけ結び付ける形へ変更した。操作別振分け・Snapshot等は残作業で、Future等は未着手。通信の正本は[rpc-protocol.ts](../../../uroa/diagram/ts/ble-wifi/rpc-protocol.ts)と[wire.proto](../../../uroa/diagram/rpc/wire.proto)、今回の確認範囲は[検証記録](../../docs/build-and-test.md)を参照する。
+
+RPC通信はversion 3へ更新した。ブラウザとファームウェアを一緒に更新し、Pythonコードを再ビルド・送信する。公開メソッドの型検査と基本機器APIの固定ABIは維持する。
 
 uroaのdiagramからESP32の角度・連続回転サーボとIMUをBLEまたはWi-Fiで操作するアプリ。既存の`uroa/esp32-ble-lab/firmware`をもとに、新しい共通ライブラリーの公開状態APIへ移行した。ESP32 DevKit V1、XIAO ESP32-S3 Sense、ESP32-S3 SuperMiniを対象とし、SenseではWi-Fi接続時にJPEGカメラも使える。
 

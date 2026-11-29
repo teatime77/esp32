@@ -4,7 +4,8 @@
  * @details 通常指令はキュー、一括Python転送はmutex付き受信領域へコピーする。検証・VM・I2Cはloop()で行う。
  * HC-SR04のGPIOと同期測定は専用タスクだけが操作し、測定結果をキューでloop()へ渡す。
  * 通常通信の受信元・接続世代の照合と通知配送はcontrol_transport.h/.cppへ委譲する。
- * BLEのRPC登録・整数要求キューはbytecode_rpc.h/.cppが所有し、VM開始時に対応するnative表を選ぶ。
+ * BLEのRPC登録・整数要求キューはbytecode_rpc.h/.cppが所有し、同じ接続の次のVM開始へ1回だけ結び付ける。
+ * 動的指紋では表を選ばず、基本機器APIの互換性は続くVMのstart()で確認する。
  * 通常指令の受理・opcode振分け・応答生成はcontrol_rpc.generated.h/.cpp、ここには機能本体と状態取得を置く。
  * 機器一覧の全件復号・形式検査はwire.protoの生成処理へ委譲する。登録の確定と機器操作はここが所有する。
  */
@@ -702,8 +703,7 @@ namespace {
             return RpcCode::CODE_NOT_ARMED;
         }
         vmSession = context.session;
-        const bool started =
-            bytecodeRpc.bindProgram(bytecodeReceiver.program.get(), bytecodeReceiver.programLength, context.session) &&
+        const bool started = bytecodeRpc.bindProgram(context.session) &&
             bytecodeVm.start(bytecodeReceiver.program.get(), bytecodeReceiver.programLength);
         // time()の起点はVMの開始成功直後。仕様はdevice_native.cppのfunction_timeを参照する。
         if (started) {
@@ -1030,8 +1030,7 @@ void loop() {
         bool success = controlTransport.isCurrent(session) && bytecodeDebugger.installDeployment();
         if (success && bytecodeReceiver.startRequested) {
             vmSession = session;
-            success =
-                bytecodeRpc.bindProgram(bytecodeReceiver.program.get(), bytecodeReceiver.programLength, session) &&
+            success = bytecodeRpc.bindProgram(session) &&
                 bytecodeVm.start(bytecodeReceiver.program.get(), bytecodeReceiver.programLength);
             if (success) {
                 nativeDevices.startProgramClock();

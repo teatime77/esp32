@@ -114,7 +114,7 @@ namespace uroa {
                 Order = 2,
                 Range = 3,
                 Busy = 4,
-                Mismatch = 5,
+                Reserved5 = 5,
                 Timeout = 6,
             };
         }
@@ -172,11 +172,6 @@ namespace uroa {
                 Camera = 3,
                 ServoMotor = 128,
             };
-        }
-        namespace RegistryHeaderLimits {
-            constexpr size_t BaseHash = 32; ///< .protoの最大長・件数。
-            constexpr size_t RpcHash = 32; ///< .protoの最大長・件数。
-            constexpr size_t RegistryHash = 32; ///< .protoの最大長・件数。
         }
         namespace ProgramFrameLimits {
             constexpr size_t Payload = 1014; ///< .protoの最大長・件数。
@@ -611,7 +606,7 @@ namespace uroa {
         struct RemoteHeaderLayout {
             static constexpr size_t ByteLength = 8; ///< 固定領域の長さ。
             static constexpr size_t version = 0; ///< フィールド位置。
-            static constexpr uint32_t versionDefault = 2; ///< 宣言した既定値。
+            static constexpr uint32_t versionDefault = 3; ///< 宣言した既定値。
             static constexpr size_t op = 1; ///< フィールド位置。
             static constexpr size_t sequence = 2; ///< フィールド位置。
             static constexpr size_t nonce = 4; ///< フィールド位置。
@@ -638,7 +633,7 @@ namespace uroa {
         struct RemoteAckLayout {
             static constexpr size_t ByteLength = 12; ///< 固定領域の長さ。
             static constexpr size_t version = 0; ///< フィールド位置。
-            static constexpr uint32_t versionDefault = 2; ///< 宣言した既定値。
+            static constexpr uint32_t versionDefault = 3; ///< 宣言した既定値。
             static constexpr size_t op = 1; ///< フィールド位置。
             static constexpr size_t sequence = 2; ///< フィールド位置。
             static constexpr size_t nonce = 4; ///< フィールド位置。
@@ -667,7 +662,7 @@ namespace uroa {
         struct RemoteResultLayout {
             static constexpr size_t ByteLength = 20; ///< 固定領域の長さ。
             static constexpr size_t version = 0; ///< フィールド位置。
-            static constexpr uint32_t versionDefault = 2; ///< 宣言した既定値。
+            static constexpr uint32_t versionDefault = 3; ///< 宣言した既定値。
             static constexpr size_t op = 1; ///< フィールド位置。
             static constexpr size_t sequence = 2; ///< フィールド位置。
             static constexpr size_t nonce = 4; ///< フィールド位置。
@@ -706,7 +701,7 @@ namespace uroa {
         struct RemoteEventLayout {
             static constexpr size_t ByteLength = 20; ///< 固定領域の長さ。
             static constexpr size_t version = 0; ///< フィールド位置。
-            static constexpr uint32_t versionDefault = 2; ///< 宣言した既定値。
+            static constexpr uint32_t versionDefault = 3; ///< 宣言した既定値。
             static constexpr size_t kind = 1; ///< フィールド位置。
             static constexpr size_t nonce = 2; ///< フィールド位置。
             static constexpr size_t id = 6; ///< フィールド位置。
@@ -742,14 +737,11 @@ namespace uroa {
          * @brief RegistryHeaderの既存wire配置。
          */
         struct RegistryHeaderLayout {
-            static constexpr size_t ByteLength = 100; ///< 固定領域の長さ。
+            static constexpr size_t ByteLength = 4; ///< 固定領域の長さ。
             static constexpr size_t version = 0; ///< フィールド位置。
-            static constexpr uint32_t versionDefault = 2; ///< 宣言した既定値。
+            static constexpr uint32_t versionDefault = 3; ///< 宣言した既定値。
             static constexpr size_t count = 1; ///< フィールド位置。
             static constexpr size_t reserved = 2; ///< フィールド位置。
-            static constexpr size_t baseHash = 4; ///< フィールド位置。
-            static constexpr size_t rpcHash = 36; ///< フィールド位置。
-            static constexpr size_t registryHash = 68; ///< フィールド位置。
         };
         /**
          * @brief 復号値。bytesは受信バッファーを借用し、直接構造体を送らない。
@@ -758,13 +750,10 @@ namespace uroa {
             uint8_t version; ///< wire上の値。
             uint8_t count; ///< wire上の値。
             uint16_t reserved; ///< wire上の値。
-            const uint8_t *baseHash; ///< wire上の値。
-            const uint8_t *rpcHash; ///< wire上の値。
-            const uint8_t *registryHash; ///< wire上の値。
         };
         /**
          * @brief 検査済み領域を復号する。
-         * @param data 100バイト以上の領域。
+         * @param data 4バイト以上の領域。
          * @return bytesはdataと同じ寿命の借用。
          */
         RegistryHeader readRegistryHeader(const uint8_t *data);

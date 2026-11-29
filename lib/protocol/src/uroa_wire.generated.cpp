@@ -502,9 +502,6 @@ namespace uroa {
             packet.count = static_cast<uint8_t>(countValue);
             const uint32_t reservedValue = (static_cast<uint32_t>(data[2])) | (static_cast<uint32_t>(data[3]) << 8);
             packet.reserved = static_cast<uint16_t>(reservedValue);
-            packet.baseHash = data + 4;
-            packet.rpcHash = data + 36;
-            packet.registryHash = data + 68;
             return packet;
         }
 
@@ -820,7 +817,7 @@ namespace uroa {
          * @return 符号化する返信。
          */
         RemoteResult makeRemoteResult(uint8_t op, uint16_t sequence, uint32_t nonce, uint8_t code, uint8_t state, uint16_t received) {
-            return {2, op, sequence, nonce, code, state, received, 0, 0};
+            return {3, op, sequence, nonce, code, state, received, 0, 0};
         }
         /**
          * @brief RemoteEventの返信を作る。版・予約領域は生成定義で埋め、未開始の値は省略時0。
@@ -835,7 +832,7 @@ namespace uroa {
          * @return 符号化する返信。
          */
         RemoteEvent makeRemoteEvent(uint8_t kind, uint32_t nonce, uint32_t id, uint16_t object, uint16_t method, uint8_t argc, uint8_t error, int32_t value) {
-            return {2, kind, nonce, id, object, method, argc, error, value};
+            return {3, kind, nonce, id, object, method, argc, error, value};
         }
     }
 }

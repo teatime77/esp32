@@ -1,13 +1,12 @@
 /**
  * @file bytecode_rpc.cpp
  * @brief BLEの登録・受付確認をloop()で処理し、VMの整数通知をキューへコピーする。
- * @details 登録・要求・Result/Event version=2。通信CRCは持たず、全長と受信位置を確認する。
+ * @details 登録・要求・Result/Event version=3。通信CRC・動的指紋は持たず、全長と受信位置を確認する。
  * 登録表・Result/Eventの照合と返信はwire.protoから生成し、登録の蓄積は共通WireUploadへ委譲する。
- * 署名の照合・所有キュー・nonce・接続世代とWorker受付ACKの契約は本ファイルとrpc-protocol.tsが管理する。
+ * 登録の確定と1回の開始、所有キュー・nonce・接続世代とWorker受付ACKは本ファイルとrpc-protocol.tsが管理する。
  */
 #include <uroa_wire.generated.h>
 #include "bytecode_rpc.h"
-#include "bytecode_format.h"
 #include <Arduino.h>
 #include <cstring>
 #include <new>
@@ -151,9 +150,6 @@ BytecodeRpc::Code BytecodeRpc::configure() {
                 header.count * uroa::wire::RegistryRecordLayout::ByteLength) {
         return Format;
     }
-    if (std::memcmp(header.baseHash, base_.abiHash, 32) != 0) {
-        return Mismatch;
-    }
     const uint16_t last = base_.count ? base_.entries[base_.count - 1].id : 0;
     for (uint16_t index = 0; index < header.count; ++index) {
         const auto binding = uroa::wire::readRegistryRecord(config_ + uroa::wire::RegistryHeaderLayout::ByteLength +
@@ -196,7 +192,7 @@ BytecodeRpc::Code BytecodeRpc::configure() {
             index * uroa::wire::RegistryRecordLayout::ByteLength);
         entries_[base_.count + index] = {binding.native, uint16_t(binding.method ? 1 + binding.argc : 0), 1, invoke};
     }
-    api_ = {header.rpcHash, entries_.get(), base_.count + header.count, this, reset};
+    api_ = {base_.abiHash, entries_.get(), base_.count + header.count, this, reset};
     configured_ = true;
     return Ok;
 }
@@ -204,18 +200,12 @@ BytecodeRpc::Code BytecodeRpc::configure() {
 /**
  * @copydoc BytecodeRpc::bindProgram
  */
-bool BytecodeRpc::bindProgram(const uint8_t *data, size_t length, ControlSession session) {
-    BytecodeFormat::Image image;
-    if (!BytecodeFormat::parseImage(data, length, image)) {
-        return false;
-    }
-    if (std::memcmp(image.abiHash, base_.abiHash, 32) == 0) {
-        stop();
+bool BytecodeRpc::bindProgram(ControlSession session) {
+    if (nonce_ == 0) {
         return vm_.bindNativeApi(&base_);
     }
     if (!configured_ || used_ || fault_ != Ok || !transport_.isCurrent(session_) || session.source != session_.source ||
-        session.generation != session_.generation || std::memcmp(image.abiHash, api_.abiHash, 32) != 0 ||
-        !vm_.bindNativeApi(&api_)) {
+        session.generation != session_.generation || !vm_.bindNativeApi(&api_)) {
         return false;
     }
     used_ = true;

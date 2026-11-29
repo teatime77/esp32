@@ -44,14 +44,13 @@ class BytecodeRpc {
      */
     void process();
     /**
-     * @brief 新イメージの指紋で基本表または登録済みRPC表を選ぶ。
-     * @param data 開始するバイトコード。
-     * @param length イメージの長さ。
+     * @brief 登録と同じ開始セッションへRPC表を一度だけ結び付け、未登録なら基本表を選ぶ。
      * @param session 開始要求の受信元。
-     * @return 未登録・旧接続・使用済みRPC設定はfalse。
-     * @details 呼出元は先にVMを停止する。RPC設定は1回の開始だけに使用する。
+     * @return 登録途中・旧接続・使用済みRPC設定はfalse。
+     * @details 呼出元は先にVMを停止する。登録・コード・開始は同じ生成結果を所有する実行元が順に送る。
+     * 固定APIとの互換性は続くVMのstart()が確認する。動的指紋で表を選ばない。
      */
-    bool bindProgram(const uint8_t *data, size_t length, ControlSession session);
+    bool bindProgram(ControlSession session);
     /**
      * @brief 明示Stop・切断で要求と動的表を破棄し、基本APIへ戻す。
      */
@@ -62,7 +61,7 @@ class BytecodeRpc {
     static constexpr size_t MaxBindings =
         uroa::wire::RegistryLimits::Records; ///< コンストラクタも含む動的nativeの上限。
     static constexpr size_t MaxConfig = uroa::wire::RegistryHeaderLayout::ByteLength +
-        uroa::wire::RegistryRecordLayout::ByteLength * MaxBindings; ///< 署名・指紋登録の上限。
+        uroa::wire::RegistryRecordLayout::ByteLength * MaxBindings; ///< 動的native登録の上限。
     static constexpr size_t MaxRequests =
         uroa::wire::RemoteDeliveryLimits::Requests; ///< ブラウザ受付未確認の要求数上限。
 
@@ -128,13 +127,13 @@ class BytecodeRpc {
     ControlSession session_{}; ///< 設定を受け付けたBLE接続。
     uint32_t nonce_ = 0; ///< ブラウザが開始ごとに更新するRPC実行世代。
     uint16_t sequence_ = 0; ///< 最後に処理したControl連番。
-    uint8_t config_[MaxConfig]{}; ///< 検証後も保持する指紋と動的ID表。
+    uint8_t config_[MaxConfig]{}; ///< 検証後も保持する動的ID表。
     WireUpload upload_; ///< config_を借用する共通段階受信。追加の領域確保・全体コピーを行わない。
     bool configured_ = false; ///< COMMIT済みか。
     bool used_ = false; ///< 設定をVM開始へ使用済みか。
     Code fault_ = Code::Ok; ///< キュー飽和・配送期限等の最初の障害。
     std::unique_ptr<BytecodeVM::NativeEntry[]> entries_; ///< 基本表とRPCを合わせたID昇順の表。
-    BytecodeVM::NativeApi api_{}; ///< entries_とconfig_の指紋を借用する動的表。
+    BytecodeVM::NativeApi api_{}; ///< entries_と基本APIの固定ABIを借用する動的表。
     Request requests_[MaxRequests]{}; ///< GC参照を持たない要求リング。
     uint8_t head_ = 0; ///< 先頭要求の位置。
     uint8_t count_ = 0; ///< 受付未確認の要求数。
