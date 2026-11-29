@@ -4,6 +4,8 @@
 
 PythonデバッグのBLE窓口は[uroa_ble.h](../lib/ble/include/uroa_ble.h)、Wi-Fi窓口は[uroa_wifi.h](../lib/wifi/include/uroa_wifi.h)、教材側の要求処理・命令フラグ・停止値は[bytecode_debugger.cpp](../app/diagram-control/src/bytecode_debugger.cpp)を参照する。通信の完全な形式はuroaの[debug-protocol.ts](../../uroa/diagram/ts/ble-wifi/debug-protocol.ts)を正本とし、ライブラリーはVMを直接操作しない。ビルド・実機確認の境界は[検証記録](build-and-test.md)に記載する。
 
+Snapshotの全体・チャンク上限とResultの位置・長さの照合は[wire.proto](../../uroa/diagram/rpc/wire.proto)から生成する。Webの[共通転送処理](../../uroa/diagram/ts/ble-wifi/wire-transfer.ts)がACK後のData読取りと最終領域へのコピーを行い、デバッガーが停止世代・取得の所有・値の解釈を担当する。ESP32の選択Data公開と返信は教材側に残る。
+
 ## 公開状態への移行
 
 バージョン0.2.0では、元の0.1.0の呼出元に対して以下のAPI変更がある。元のuroaリポジトリーは変更しない。

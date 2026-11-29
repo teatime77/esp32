@@ -198,6 +198,10 @@ namespace uroa {
         namespace SnapshotStringLimits {
             constexpr size_t Utf8 = 262144; ///< .protoの最大長・件数。
         }
+        namespace SnapshotTransferLimits {
+            constexpr size_t MaxBytes = 262144; ///< .protoの最大長・件数。
+            constexpr size_t ChunkBytes = 20; ///< .protoの最大長・件数。
+        }
         namespace SnapshotBodyLimits {
             constexpr size_t Values = 2048; ///< .protoの最大長・件数。
             constexpr size_t Strings = 2048; ///< .protoの最大長・件数。

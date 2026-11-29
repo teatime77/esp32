@@ -6,11 +6,13 @@
  * 行からPCへの変換はdiagramの生成器が担当する。
  * 要求・結果・Eventと転送の接続表はwire.protoから生成し、wire_upload.cppへ蓄積を委譲する。
  * PC・programRevision・停止IDは機能側で照合する。
+ * Snapshotのチャンク上限は生成定義を使う。選択Dataを先に公開し、その位置・長さをResultへ返す。
  * Control/Result version=2、Event version=3。追加CRCと自動再送・直前要求コピーは持たない。
  */
 #include <uroa_wire.generated.h>
 #include "bytecode_debugger.h"
 #include "bytecode_format.h"
+#include <algorithm>
 #include <cstring>
 #include <new>
 
@@ -270,7 +272,8 @@ void BytecodeDebugger::handle(const Request &request) {
             reply(Range);
         }
         else {
-            const uint32_t size = snapshotLength_ - offset < 20 ? snapshotLength_ - offset : 20;
+            const uint32_t size =
+                std::min<uint32_t>(snapshotLength_ - offset, uroa::wire::SnapshotTransferLimits::ChunkBytes);
             transport_.publishDebugData(snapshot_.get() + offset, size, session_);
             reply(Ok, offset, size);
         }

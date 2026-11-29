@@ -1,5 +1,32 @@
 # ビルドと検証
 
+## 通信簡略化4-B：Snapshot上限の生成接続と共通受信（2026-11-29）
+
+uroaの[段階別計画](../../uroa/docs/diagram/python/rpc-implementation-plan.md)の4-Bを継続した。[wire.proto](../../uroa/diagram/rpc/wire.proto)からSnapshotの全体・チャンク上限を生成し、[デバッガー](../app/diagram-control/src/bytecode_debugger.cpp)の選択Data長と[共通VM](../app/diagram-control/src/bytecode_vm.cpp)のSnapshot長計算へ接続した。ブラウザの位置・長さと再開時の停止IDの照合も生成宣言へ集約し、ACK後のData読取り・最終領域へのコピーを共通化した。停止ID・世代・Data先行公開と返信の順序、値の作成・解釈は所有者が維持する。バイト配置・通信の版は変更していない。
+
+```powershell
+# D:/usr/prj/uroa
+node diagram/rpc/generate.mjs --esp32
+node diagram/rpc/generate.mjs --check --esp32
+
+# D:/usr/prj/esp32/app/diagram-control
+Get-Content platformio.ini
+& C:/Users/hamad/.platformio/penv/Scripts/platformio.exe run -j 2
+```
+
+実行直前に現在の`default_envs = supermini_esp32s3`を確認し、別環境を指定せずビルド成功（56.58秒）。既存PlatformIOキャッシュ・ロックを利用した。RAM 59,780 / 327,680バイト、Flash 1,088,581 / 1,310,720バイト。前回からRAMは同じ、Flashは4バイト増加。他環境・XIAO専用カメラ本体は未確認。
+
+取得済みEmscripten 4.0.23と固定tcc資産で共通VM・生成C++も再ビルドし、成功した。
+
+```powershell
+$env:EMSDK_PYTHON='C:/Users/hamad/.platformio/penv/Scripts/python.exe'
+$env:EM_CONFIG="$env:TEMP/uroa-browser-kernel/emsdk/.emscripten"
+$env:PYTHONDONTWRITEBYTECODE='1'
+& C:/Users/hamad/.platformio/penv/Scripts/python.exe -B browser/build.py --emsdk "$env:TEMP/uroa-browser-kernel/emsdk" --output D:/usr/prj/uroa/public/diagram/runtime/v1
+```
+
+配布JS／Wasm／assets.jsonに差分はなかった。13生成物を照合し、既存TS 23配置・C++ 25固定配置の全長・位置の静的一致を確認した。Webのverify・行数は[uroaの記録](../../uroa/docs/build-and-test.md)を参照する。テストの作成・実行、バイト列の実行比較、ブラウザ・実BLE／Wi-Fi・Upload・実機確認は行っていない。4-Bの操作別要求の生成接続・振分け等、Future等は後続作業。
+
 ## 通信簡略化4-B：動的指紋の削除と開始セッションへの結付け（2026-11-29）
 
 uroaの[段階別計画](../../uroa/docs/diagram/python/rpc-implementation-plan.md)の4-Bを継続した。[BytecodeRpc](../app/diagram-control/src/bytecode_rpc.cpp)の指紋によるAPI表選択・重複したイメージ解析を削除し、登録と同じ接続世代の次のVM開始へRPC表を1回だけ結び付ける。基本APIとの互換性は続くVM開始時の固定ABI照合へ任せる。登録ヘッダーから3指紋を削除して100→4バイトへ短縮し、固定登録領域を420→324バイトへ縮めた。RPC通信version 3へ両側を更新し、Pythonを再ビルド・送信する。契約は[wire.proto](../../uroa/diagram/rpc/wire.proto)・[rpc-protocol.ts](../../uroa/diagram/ts/ble-wifi/rpc-protocol.ts)と担当ソースのコメントを参照する。

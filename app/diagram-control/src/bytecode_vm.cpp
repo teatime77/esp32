@@ -1942,6 +1942,7 @@ const BytecodeVM::Value *BytecodeVM::debugValueAt(uint32_t index) const {
  * @brief 参照中の文字列を重複除去してSnapshotの必要長を計算する。
  * @return Pausedでなければ0。上限256KiB、不正な文字列でも0。
  * @details 定数文字列・動的文字列を切り詰めず送る。確保失敗はDebuggerがMemoryとして通知する。
+ * 全体上限はwire.protoから生成したSnapshotTransferLimitsと共用する。
  * HeapReferenceはclassIdだけを送る。本体ID・メンバー・配列内容をSnapshotへ含めない。
  */
 size_t BytecodeVM::debugSnapshotLength() const {
@@ -1966,8 +1967,8 @@ size_t BytecodeVM::debugSnapshotLength() const {
         const Value &value = current;
         const char *text = nullptr;
         size_t bytes = 0;
-        if (!stringBytes(value, text, bytes) || bytes > 256 * 1024 ||
-            length + StringHeaderLayout::ByteLength + bytes > 256 * 1024) {
+        if (!stringBytes(value, text, bytes) || bytes > SnapshotTransferLimits::MaxBytes ||
+            length + StringHeaderLayout::ByteLength + bytes > SnapshotTransferLimits::MaxBytes) {
             return 0;
         }
         length += StringHeaderLayout::ByteLength + bytes;
