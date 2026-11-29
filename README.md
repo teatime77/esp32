@@ -1,6 +1,6 @@
 # ESP32教材と共有ライブラリー
 
-VS CodeとPlatformIOで開発するESP32向けの教材アプリと共通C++ライブラリー。共有部分はuroaの`esp32/lib/`をもとに、ヘッダーと実装を分離し、単純なアクセサを公開メンバーへ変更した。8ライブラリーと、diagramから指示して動かす[diagram-control](app/diagram-control/README.md)を配置する。倒立ロボットのアプリは含めない。
+VS CodeとPlatformIOで開発するESP32向けの教材アプリと共通C++ライブラリー。共有部分はuroaの`esp32/lib/`をもとに、ヘッダーと実装を分離し、単純なアクセサを公開メンバーへ変更した。共有ライブラリーと、diagramから指示して動かす[diagram-control](app/diagram-control/README.md)を配置する。倒立ロボットのアプリは含めない。新しいprotocol・transport・rpcは宣言のみで、現行アプリは退避したprotocol-legacyを利用する。
 
 ```text
 esp32/
@@ -11,7 +11,10 @@ esp32/
 └─ lib/
    ├─ ble/       # BleTransport
    ├─ wifi/      # WifiNetwork
-   ├─ protocol/  # Protocol
+   ├─ protocol-legacy/ # 既存Protocolと生成codecを保存
+   ├─ protocol/  # 対称なProtocolの宣言のみ
+   ├─ transport/ # 対称なControlTransportの宣言のみ
+   ├─ rpc/       # 対称なRpc・送受信器・期限の宣言のみ
    ├─ servo/     # Pca9685Servos
    ├─ imu/       # Mpu6050
    ├─ plot/      # PlotTelemetry
@@ -25,7 +28,10 @@ esp32/
 |---|---|
 | [ble](lib/ble/README.md) | BLE指令受信、接続世代、Status/Telemetry通知、認証済み設定窓口 |
 | [wifi](lib/wifi/README.md) | Wi-Fi設定、NVS、mDNS、認証付きHTTP/WebSocket |
-| [protocol](lib/protocol/README.md) | 指令・Status・IMUのバイナリ形式 |
+| [protocol-legacy](lib/protocol-legacy/README.md) | 現行アプリが使う指令・Status・IMUと生成codec。元の内容を保存 |
+| [protocol](lib/protocol/README.md) | 両端で同じ符号化・復号・経路情報の宣言 |
+| [transport](lib/transport/README.md) | 両端で同じ送受信受付・接続通知の宣言 |
+| [rpc](lib/rpc/README.md) | 両端で同じ要求管理・uint8列転送・期限の宣言 |
 | [servo](lib/servo/README.md) | PCA9685の角度／連続回転サーボ16CH、明示ARM、角度補間、速度指令、停止 |
 | [imu](lib/imu/README.md) | MPU-6050の探索・初期化・14バイト取得 |
 | [plot](lib/plot/README.md) | 6系列を20バイトのプロット通知へ変換 |

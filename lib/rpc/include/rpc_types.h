@@ -1,40 +1,14 @@
 /**
  * @file rpc_types.h
- * @brief 両端で同じRpc・ByteSender・ByteReceiver・RpcDeadlineが使う公開型を宣言する。
- * @details uroa_rpc.hは配送、byte_sender.hとbyte_receiver.hはuint8列、rpc_deadline.hは共通期限を担当する。
- * Codeと上限は実装時にuroa/diagram/rpcから共通生成する。パケット配置やVM値はここに持たない。
+ * @brief 両端で同じRPCが使う要求状態と結果の公開型を宣言する。
+ * @details Code・byte列・メソッド参照はprotocol_types.h、接続識別はtransport_types.hから使う。
+ * 同じ型をRPC側へ重複定義しない。上限は実装時にuroa/diagram/rpcから共通生成する。
  */
 #pragma once
-#include <stddef.h>
-#include <stdint.h>
-#include <memory>
-
-/**
- * @brief transport側が定義する接続元の経路。
- */
-enum class ControlSource : uint8_t;
-
-/**
- * @brief transport側が定義する接続元と接続世代。
- */
-struct ControlSession;
+#include <protocol_types.h>
+#include <transport_types.h>
 
 namespace uroa {
-    /**
-     * @brief Promiseの失敗とFutureのerrorに対応する共通分類。
-     */
-    enum class RpcCode : uint8_t {
-        Ok = 0, ///< 成功。
-        Cancelled = 1, ///< Stopまたは取消。
-        DeadlineExceeded = 2, ///< 結果待ちまたは転送無進捗の期限切れ。
-        Unavailable = 3, ///< 接続または実行先が利用不能。
-        Unsupported = 4, ///< 未対応の操作・メソッド。
-        InvalidArgument = 5, ///< 型・長さ・範囲が不正。
-        Busy = 6, ///< 要求数・待ち列・保持容量の上限。
-        Device = 7, ///< 機器の拒否またはブラウザVMの実行失敗。
-        Internal = 8, ///< その他の内部失敗。
-    };
-
     /**
      * @brief 生成元で一度だけ管理する完成形の共通値。
      */
@@ -53,22 +27,6 @@ namespace uroa {
     };
 
     /**
-     * @brief 所有しないuint8列。有効期間は呼出し元が保証する。
-     */
-    struct RpcByteView {
-        const uint8_t *data = nullptr; ///< 借用する領域。lengthが0ならnullptrも可。
-        size_t length = 0; ///< 有効なバイト数。全体コピーはしない。
-    };
-
-    /**
-     * @brief コピーせず所有を移すuint8列。
-     */
-    struct RpcOwnedBytes {
-        std::unique_ptr<uint8_t[]> data; ///< 成功した受渡しで移譲する領域。元の所有者は以後使用しない。
-        size_t length = 0; ///< 有効なバイト数。移譲後は0とする。
-    };
-
-    /**
      * @brief 非同期の結果返送まで値として保持できる要求識別。
      * @details 受信時に全フィールドを設定する。接続オブジェクトへの借用参照を持たず、
      * ブラウザ側と同じsource・generation・run・id・channelで旧要求を排除する。
@@ -79,16 +37,6 @@ namespace uroa {
         uint32_t run = 0; ///< 実行nonce。固定サービスでは0。
         uint32_t id = 0; ///< 実行内で再利用しない要求ID。
         uint16_t channel = 0; ///< 生成経路表のローカルchannel。
-    };
-
-    /**
-     * @brief 固定サービスまたはPython公開メソッドの参照。
-     */
-    struct RpcMethod {
-        uint16_t service = 0; ///< 生成した固定サービス番号。
-        uint16_t method = 0; ///< サービスまたは公開オブジェクト内のメソッド番号。
-        uint16_t object = 0; ///< Browser公開オブジェクト番号。固定サービスでは0。
-        bool expectsResult = false; ///< trueなら受付ACK後も実行結果を待つ。
     };
 
     /**

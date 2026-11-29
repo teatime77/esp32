@@ -16,6 +16,6 @@ Sender／Receiverは各端末から見た役割を表す。バイトコードは
 
 日本語コメントに引数・結果・所有権・呼出元を記載する。C++の参照・所有移譲・破棄とTypeScriptの領域参照、C++の関数ポインター用contextとTypeScriptのクロージャーは言語上の差として残す。RpcContextは接続識別の値コピーを持ち、非同期の結果返送まで安全に保持できる。
 
-ControlTransport・ControlSession・ControlSourceはtransport側の型として前方宣言する。機器・VM・アプリには依存しない。Codeと上限は実装時に.protoからの共通生成へ接続する。
+ControlTransportはtransport側のクラスとして前方宣言し、ControlSession・ControlSourceはtransport_types.hを使う。Code・byte列・メソッド参照はprotocol_types.hで一度だけ宣言する。機器・VM・アプリには依存しない。Codeと上限は実装時に.protoからの共通生成へ接続する。
 
 [src/uroa_rpc.cpp](src/uroa_rpc.cpp)はヘッダーの読込みのみ。本ライブラリーはまだplatformio.iniへ追加していない。宣言したクラスの使用には処理本体が必要で、現在はリンクできない。通信動作の確認も行っていない。

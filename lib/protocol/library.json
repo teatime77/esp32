@@ -1,7 +1,7 @@
 {
-  "name": "UroaProtocol",
-  "version": "0.4.0",
-  "description": "Uroa command/status v1 and typed IMU/distance telemetry v3 codec",
+  "name": "UroaProtocolCore",
+  "version": "0.1.0",
+  "description": "Declaration-only symmetric protocol API for Uroa browser and ESP32",
   "license": "MIT",
   "build": {
     "srcDir": "src"

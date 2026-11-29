@@ -8,6 +8,8 @@ Snapshotの全体・チャンク上限とResultの位置・長さの照合は[wi
 
 専用デバッグ要求の形式検査・復号・振分けも、wire.protoの内部Debugサービスから教材側の[control_rpc.generated.h/.cpp](../app/diagram-control/include/control_rpc.generated.h)へ生成する。BytecodeDebuggerの型付き機能ハンドラーへ静的に呼び出し、宣言・実装をヘッダーと.cppへ分離する。要求番号・プログラム世代・停止ID・PCとVMの状態は既存の所有者が管理する。Protocolライブラリーは教材クラスへ依存しない。
 
+2026-11-29、旧`lib/protocol`は内容を変えず`lib/protocol-legacy`へ退避した。現行アプリと既存生成器は退避先を参照する。新しい[Protocol](../lib/protocol/include/uroa_protocol.h)・[ControlTransport](../lib/transport/include/uroa_transport.h)・[Rpc](../lib/rpc/include/uroa_rpc.h)はuroa側と対称な公開宣言のみで、処理本体・機能への接続は未実装。以下の既存機能の説明は移行前の分担として扱う。
+
 ## 公開状態への移行
 
 バージョン0.2.0では、元の0.1.0の呼出元に対して以下のAPI変更がある。元のuroaリポジトリーは変更しない。
@@ -44,7 +46,7 @@ BLE・Wi-FiのTelemetryはversion=3とし、8バイトヘッダーの後へ登�
 
 DeviceInfoはBLEとWi-Fiの両経路で登録する。機器一覧の形式は[device-telemetry.ts](../../uroa/diagram/ts/ble-wifi/device-telemetry.ts)、配送・完了の範囲は[control-connection.tsのsendDeviceInfo()](../../uroa/diagram/ts/ble-wifi/control-connection.ts)、内容検証・置換・停止と接続世代の照合は[main.cpp](../app/diagram-control/src/main.cpp)を正本とする。Wi-Fiの認証と配送は[dispatchControl()](../lib/wifi/src/uroa_wifi.cpp)を参照する。
 
-Command/Statusは生成codecで既存version=1、IMUはversion=3、Plotはversion=2を使う。通常指令の型・番号・codecは[生成ヘッダー](../lib/protocol/include/uroa_rpc.generated.h)を直接参照し、Protocolの旧command/valid/status等の互換APIは削除した。Protocolは[優先STOPと測定値のTelemetry変換](../lib/protocol/include/uroa_protocol.h)を担当する。NVS形式、Wi-Fiのポート80/81/82、HMAC認証、CORS、BLEの認証済み分割設定窓口は既存実装を引き継ぐ。
+Command/Statusは生成codecで既存version=1、IMUはversion=3、Plotはversion=2を使う。通常指令の型・番号・codecは[生成ヘッダー](../lib/protocol-legacy/include/uroa_rpc.generated.h)を直接参照し、Protocolの旧command/valid/status等の互換APIは削除した。Protocolは[優先STOPと測定値のTelemetry変換](../lib/protocol-legacy/include/uroa_protocol.h)を担当する。NVS形式、Wi-Fiのポート80/81/82、HMAC認証、CORS、BLEの認証済み分割設定窓口は既存実装を引き継ぐ。
 
 BLEはNimBLE-Arduino、Wi-FiはArduinoJsonとWebSockets、ServoはAdafruit PWM Servo DriverとBusIO、DisplayはAdafruit SSD1306・GFX・BusIOに依存する。バージョンは各`library.json`を参照する。IMU、Protocol、Plotには追加の外部ライブラリー依存はない。
 
