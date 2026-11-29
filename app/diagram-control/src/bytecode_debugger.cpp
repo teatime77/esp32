@@ -5,7 +5,7 @@
  * lib/bleとlib/wifiはコピーだけ、main.cppはloop()の順序、bytecode_vm.cppは停止と値の直列化を担当する。
  * 行からPCへの変換はdiagramの生成器が担当する。
  * 要求・結果・Eventと転送の接続表はwire.protoから生成し、wire_upload.cppへ蓄積を委譲する。
- * PC・programRevision・停止IDは機能側で照合する。
+ * Debug serviceが要求の形式検査・操作別の振分けを生成する。要求番号とコード世代、PC・停止IDは所有者が確認する。
  * Snapshotのチャンク上限は生成定義を使う。選択Dataを先に公開し、その位置・長さをResultへ返す。
  * Control/Result version=2、Event version=3。追加CRCと自動再送・直前要求コピーは持たない。
  */
@@ -46,7 +46,8 @@ void BytecodeDebugger::begin() {
  * @param session 受信元と接続世代。
  */
 void BytecodeDebugger::enqueue(const uint8_t *data, size_t length, ControlSession session) {
-    if (!requests_ || !data || length < 8 || length > 20) {
+    if (!requests_ || !data || length < uroa::wire::DebugHeaderLayout::ByteLength ||
+        length > uroa::wire::DebugHeaderLayout::ByteLength + uroa::wire::DebugFrameLimits::Payload) {
         overflow_.store(true);
         return;
     }
@@ -148,7 +149,7 @@ void BytecodeDebugger::process(bool enabled, ControlSession session) {
     for (size_t index = 0; requests_ && index < 4 && xQueueReceive(requests_, &request, 0) == pdTRUE; ++index) {
         if (enabled_ && request.session.source == session_.source &&
             request.session.generation == session_.generation) {
-            handle(request);
+            uroa::wire::DebugServer::dispatch(request.bytes, request.length, *this);
         }
     }
 }
@@ -228,93 +229,88 @@ void BytecodeDebugger::reply(Code code, uint32_t value, uint32_t extra) {
 }
 
 /**
- * @brief 要求を順番に処理する。
- * @param request 現接続の固定コピー。
- * @details 再開・ステップ要求は停止IDと世代を検証し、VMへ委譲する。
+ * @copydoc BytecodeDebugger::begin(const uroa::wire::DebugHeader &)
  */
-void BytecodeDebugger::handle(const Request &request) {
-    const uint8_t *data = request.bytes;
-    const auto header = uroa::wire::readDebugHeader(data);
-    const uint16_t id = header.request;
-    if (id == 0 || id <= requestId_) {
-        return;
+bool BytecodeDebugger::begin(const uroa::wire::DebugHeader &header) {
+    if (header.request == 0 || header.request <= requestId_) {
+        return false;
     }
-    requestId_ = id;
+    requestId_ = header.request;
     operation_ = header.op;
-    if (header.version != uroa::wire::DebugHeaderLayout::versionDefault || operation_ < Begin || operation_ > Out) {
-        reply(Format);
-        return;
+    return true;
+}
+
+/**
+ * @copydoc BytecodeDebugger::currentProgram
+ */
+bool BytecodeDebugger::currentProgram(uint32_t revision) {
+    if (!receiver_.program || revision != receiver_.programRevision) {
+        reply(Stale);
+        return false;
     }
-    if (operation_ == Query) {
-        if (request.length != uroa::wire::DebugHeaderLayout::ByteLength || header.revision != 0) {
-            reply(Format);
-        }
-        else {
-            reply(Ok, 0, receiver_.programLength);
-        }
-        return;
+    return true;
+}
+
+/**
+ * @copydoc BytecodeDebugger::query
+ */
+void BytecodeDebugger::query() {
+    reply(Ok, 0, receiver_.programLength);
+}
+
+/**
+ * @copydoc BytecodeDebugger::clear
+ */
+void BytecodeDebugger::clear() {
+    cancelTransfer();
+    reply(Ok);
+}
+
+/**
+ * @copydoc BytecodeDebugger::chunk
+ */
+void BytecodeDebugger::chunk(uint32_t stopId, uint32_t offset) {
+    if (vm_.state != BytecodeVM::State::Paused || !snapshot_ || stopId != stopId_) {
+        reply(Stale);
     }
-    if (!receiver_.program || header.revision != receiver_.programRevision) {
+    else if (offset >= snapshotLength_) {
+        reply(Range);
+    }
+    else {
+        const uint32_t size =
+            std::min<uint32_t>(snapshotLength_ - offset, uroa::wire::SnapshotTransferLimits::ChunkBytes);
+        transport_.publishDebugData(snapshot_.get() + offset, size, session_);
+        reply(Ok, offset, size);
+    }
+}
+
+/**
+ * @copydoc BytecodeDebugger::execute
+ */
+void BytecodeDebugger::execute(uint8_t action, uint32_t stopId) {
+    if (upload_.receiving || vm_.state != BytecodeVM::State::Paused || !snapshot_ || stopId != stopId_) {
         reply(Stale);
         return;
     }
-    if (operation_ == Chunk) {
-        if (request.length != uroa::wire::DebugChunkLayout::ByteLength) {
-            reply(Format);
-            return;
-        }
-        const auto chunk = uroa::wire::readDebugChunk(data);
-        const uint32_t offset = chunk.offset;
-        if (vm_.state != BytecodeVM::State::Paused || !snapshot_ || chunk.stopId != stopId_) {
-            reply(Stale);
-        }
-        else if (offset >= snapshotLength_) {
-            reply(Range);
-        }
-        else {
-            const uint32_t size =
-                std::min<uint32_t>(snapshotLength_ - offset, uroa::wire::SnapshotTransferLimits::ChunkBytes);
-            transport_.publishDebugData(snapshot_.get() + offset, size, session_);
-            reply(Ok, offset, size);
-        }
+    if (!vm_.resumeDebug(static_cast<BytecodeVM::DebugAction>(action))) {
+        reply(Invalid);
         return;
     }
-    if (operation_ == Clear) {
-        if (request.length != uroa::wire::DebugHeaderLayout::ByteLength) {
-            reply(Format);
-            return;
-        }
-        cancelTransfer();
-        reply(Ok);
-        return;
-    }
-    if (operation_ >= Continue) {
-        if (request.length != uroa::wire::DebugExecuteLayout::ByteLength) {
-            reply(Format);
-            return;
-        }
-        const uint32_t selectedStop = uroa::wire::readDebugExecute(data).stopId;
-        if (upload_.receiving || vm_.state != BytecodeVM::State::Paused || !snapshot_ || selectedStop != stopId_) {
-            reply(Stale);
-            return;
-        }
-        const auto action = static_cast<BytecodeVM::DebugAction>(operation_ - Continue);
-        if (!vm_.resumeDebug(action)) {
-            reply(Invalid);
-            return;
-        }
-        invalidateSnapshot();
-        reply(Ok, selectedStop);
-        // 同じ周回で再停止しても新しいstopIdを発行し、旧Snapshotと区別する。
-        publishState();
-        return;
-    }
+    invalidateSnapshot();
+    reply(Ok, stopId);
+    // 同じ周回で再停止しても新しいstopIdを発行し、旧Snapshotと区別する。
+    publishState();
+}
+
+/**
+ * @copydoc BytecodeDebugger::upload
+ */
+void BytecodeDebugger::upload(const uroa::wire::UploadLayout &layout, const uint8_t *data, size_t length) {
     if (vm_.state == BytecodeVM::State::Running) {
         reply(Busy);
         return;
     }
-    const bool points = operation_ >= PointsBegin;
-    const auto &layout = points ? uroa::wire::PointsUpload : uroa::wire::BreakpointsUpload;
+    const bool points = layout.begin == uroa::wire::PointsUpload.begin;
     if (operation_ != layout.begin && pointsTransfer_ != points) {
         reply(Order);
         return;
@@ -322,7 +318,7 @@ void BytecodeDebugger::handle(const Request &request) {
     const size_t maximum =
         (points ? uroa::wire::ProgramBundleLimits::Points : uroa::wire::ProgramBundleLimits::Breakpoints) *
         uroa::wire::PcLayout::ByteLength;
-    const Code result = static_cast<Code>(upload_.accept(layout, operation_, data, request.length, maximum));
+    const Code result = static_cast<Code>(upload_.accept(layout, operation_, data, length, maximum));
     if (result != Ok) {
         reply(result);
         return;

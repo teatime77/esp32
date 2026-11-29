@@ -9,7 +9,7 @@
 namespace uroa {
     namespace rpc {
         constexpr uint32_t ApiVersion = 1; ///< 呼出しAPIの版。既存Commandの版とは別。
-        constexpr char SchemaFingerprint[] = "815a07db549772335d6594e68e464712ad0ebd178f8a6c5ddb533bb19ed8abcc"; ///< 生成物整合用。現在の通信で交換しない。
+        constexpr char SchemaFingerprint[] = "28a8ad4223392f71b083bf056dc0bdd4e1d73a19e6c45d1e38307c2d57f19fb1"; ///< 生成物整合用。現在の通信で交換しない。
         /**
          * @brief 既存パケットの操作・結果番号。
          */

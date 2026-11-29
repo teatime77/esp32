@@ -6,6 +6,8 @@ PythonデバッグのBLE窓口は[uroa_ble.h](../lib/ble/include/uroa_ble.h)、W
 
 Snapshotの全体・チャンク上限とResultの位置・長さの照合は[wire.proto](../../uroa/diagram/rpc/wire.proto)から生成する。Webの[共通転送処理](../../uroa/diagram/ts/ble-wifi/wire-transfer.ts)がACK後のData読取りと最終領域へのコピーを行い、デバッガーが停止世代・取得の所有・値の解釈を担当する。ESP32の選択Data公開と返信は教材側に残る。
 
+専用デバッグ要求の形式検査・復号・振分けも、wire.protoの内部Debugサービスから教材側の[control_rpc.generated.h/.cpp](../app/diagram-control/include/control_rpc.generated.h)へ生成する。BytecodeDebuggerの型付き機能ハンドラーへ静的に呼び出し、宣言・実装をヘッダーと.cppへ分離する。要求番号・プログラム世代・停止ID・PCとVMの状態は既存の所有者が管理する。Protocolライブラリーは教材クラスへ依存しない。
+
 ## 公開状態への移行
 
 バージョン0.2.0では、元の0.1.0の呼出元に対して以下のAPI変更がある。元のuroaリポジトリーは変更しない。

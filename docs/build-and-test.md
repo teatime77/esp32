@@ -1,5 +1,23 @@
 # ビルドと検証
 
+## RPC共通基盤：生成したデバッグ振分けの接続（2026-11-29）
+
+uroaの[計画](../../uroa/docs/diagram/python/rpc-implementation-plan.md)の最小共通基盤を先行する代表経路として、デバッグを接続した。[wire.proto](../../uroa/diagram/rpc/wire.proto)のservice/rpcから、固定要求の長さ・版の検査、復号と機能への振分けを教材側[control_rpc.generated.h/.cpp](../app/diagram-control/include/control_rpc.generated.h)へ生成した。[BytecodeDebugger](../app/diagram-control/include/bytecode_debugger.h)には要求番号・コード世代の受付と、Snapshot選択・PC検証／適用・VM再開の型付きハンドラーを残す。新しい仮想関数・永続状態・受信領域は追加していない。宣言は.h、実装は.cppとし、Protocolから教材クラスへ依存させない。
+
+```powershell
+# D:/usr/prj/uroa
+node diagram/rpc/generate.mjs --esp32
+node diagram/rpc/generate.mjs --check --esp32
+
+# D:/usr/prj/esp32/app/diagram-control
+Get-Content platformio.ini
+& C:/Users/hamad/.platformio/penv/Scripts/platformio.exe run -j 2
+```
+
+実行直前に現在の`default_envs = supermini_esp32s3`を確認し、別環境を指定せずビルド成功（46.06秒）。RAM 59,780 / 327,680バイト、Flash 1,088,949 / 1,310,720バイト。前回からRAMは同じ、Flashは368バイト増加。最初の呼出しはリポジトリー直下を作業ディレクトリーに指定してしまい、プロジェクト未検出で実行できなかった。上記の正しいアプリディレクトリーで確認した。他環境・XIAO専用カメラ本体は未確認。
+
+13生成物を照合し、C++の25固定配置と既存TS継続22配置、追加TS全要求2配置の既存C++との対応を静的に確認した。通信の版・バイト配置は維持する。共通VMの実装・ブラウザVMへ含む生成C++の実行コードは変わらず、Wasmの再ビルドは行っていない。テストの作成・実行、ブラウザ・実BLE／Wi-Fi・Upload・実機確認は未実施。Webは当時型ビルドまで成功し、公開ビルドはメモリー不足で未完だった。その後の再実行で型・公開ビルド・成果物の静的確認が成功した（Vite 23.47秒）。Webの再確認時はESP32を再ビルドしていない。詳細は[uroaの記録](../../uroa/docs/build-and-test.md)を参照する。
+
 ## 通信簡略化4-B：Snapshot上限の生成接続と共通受信（2026-11-29）
 
 uroaの[段階別計画](../../uroa/docs/diagram/python/rpc-implementation-plan.md)の4-Bを継続した。[wire.proto](../../uroa/diagram/rpc/wire.proto)からSnapshotの全体・チャンク上限を生成し、[デバッガー](../app/diagram-control/src/bytecode_debugger.cpp)の選択Data長と[共通VM](../app/diagram-control/src/bytecode_vm.cpp)のSnapshot長計算へ接続した。ブラウザの位置・長さと再開時の停止IDの照合も生成宣言へ集約し、ACK後のData読取り・最終領域へのコピーを共通化した。停止ID・世代・Data先行公開と返信の順序、値の作成・解釈は所有者が維持する。バイト配置・通信の版は変更していない。

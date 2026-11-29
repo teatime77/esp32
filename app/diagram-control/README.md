@@ -12,7 +12,9 @@ RPC生成化1〜6では機器一覧・Telemetry・コード転送・デバッグ
 
 RPC通信はversion 3へ更新した。ブラウザとファームウェアを一緒に更新し、Pythonコードを再ビルド・送信する。公開メソッドの型検査と基本機器APIの固定ABIは維持する。
 
-4-BのSnapshot取得では、位置・長さと再開の停止IDの照合を生成処理へ移し、ブラウザのACK後のData読取り・最終領域へのコピーと分割反復を共通化した。全体・チャンク上限は生成値をESP32の選択処理・VMと共有する。通信の配置・版は維持した。CHUNK要求の生成接続・ESP32の操作別振分け等は残作業で、今回の確認範囲は[検証記録](../../docs/build-and-test.md)を参照する。
+4-BのSnapshot取得では、位置・長さと再開の停止IDの照合を生成処理へ移し、ブラウザのACK後のData読取り・最終領域へのコピーと分割反復を共通化した。全体・チャンク上限は生成値をESP32の選択処理・VMと共有する。通信の配置・版は維持した。その後の要求生成・振分けへの接続は次段落を参照する。今回の確認範囲は[検証記録](../../docs/build-and-test.md)を参照する。
+
+共通基盤を先に揃える方針へ改訂し、代表経路のデバッグ要求を[wire.proto](../../../uroa/diagram/rpc/wire.proto)のservice/rpcへ接続した。要求組立てと、教材側[生成サービス](include/control_rpc.generated.h)の形式検査・振分けを生成し、[BytecodeDebugger](include/bytecode_debugger.h)にはコード世代の受付と型付きの機能本体を残す。型・ESP32ビルドに加え、Web公開ビルド・成果物の静的確認も再実行で完了した。次に他分野の残る接続をまとめて移行する。手順と残作業は[計画](../../../uroa/docs/diagram/python/rpc-implementation-plan.md)・検証記録を参照する。
 
 uroaのdiagramからESP32の角度・連続回転サーボとIMUをBLEまたはWi-Fiで操作するアプリ。既存の`uroa/esp32-ble-lab/firmware`をもとに、新しい共通ライブラリーの公開状態APIへ移行した。ESP32 DevKit V1、XIAO ESP32-S3 Sense、ESP32-S3 SuperMiniを対象とし、SenseではWi-Fi接続時にJPEGカメラも使える。
 

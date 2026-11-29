@@ -1,6 +1,6 @@
 /**
  * @file control_rpc.generated.h
- * @brief device.protoから生成した通常指令のサービスと応答。手動編集しない。
+ * @brief device.proto/wire.protoから生成したサービスと応答。手動編集しない。
  */
 #pragma once
 #include "uroa_rpc.generated.h"
@@ -83,5 +83,23 @@ namespace uroa {
          * @details 通信コールバックから直接呼ばない。優先STOPは呼出元の従来経路で処理する。
          */
         void dispatchControl(const CommandPacket &command, const ControlRpcContext &context, const ControlServices &services);
+    }
+}
+#include <uroa_wire.generated.h>
+class BytecodeDebugger;
+namespace uroa {
+    namespace wire {
+        /**
+         * @brief service/rpcの形式検査と型付き振分け。所有者の状態・キューは保持しない。
+         */
+        struct DebugServer {
+            /**
+             * @brief loop()で所有者の受付を確認し、要求を機能本体へ渡す。
+             * @param data 8バイト以上の検査済みコピー。
+             * @param length コピーの有効長。
+             * @param owner その要求を処理する所有者。
+             */
+            static void dispatch(const uint8_t *data, size_t length, BytecodeDebugger &owner);
+        };
     }
 }

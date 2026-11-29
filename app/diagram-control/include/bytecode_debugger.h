@@ -10,6 +10,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include "control_transport.h"
+#include "control_rpc.generated.h"
 #include "bytecode_receiver.h"
 #include "bytecode_vm.h"
 
@@ -57,6 +58,7 @@ class BytecodeDebugger {
     bool installDeployment();
 
     private:
+    friend struct uroa::wire::DebugServer; ///< 生成した静的振分けだけが内部の型付きハンドラーを呼ぶ。
     /**
      * @brief 専用ACKの結果番号。TypeScript側のdebugProtocol.errorsと共通。
      */
@@ -73,10 +75,44 @@ class BytecodeDebugger {
     };
 
     /**
-     * @brief 要求を検査して処理する。
-     * @param request 現接続の要求。
+     * @brief 要求番号を受理し、今回の返信対象を記録する。
+     * @param header 生成した振分けが復号したヘッダー。
+     * @return 未処理の番号ならtrue。重複・逆順は返信せず無視する。
      */
-    void handle(const Request &request);
+    bool begin(const uroa::wire::DebugHeader &header);
+    /**
+     * @brief 対象コードの存在と世代を確認し、失効時は返信する。
+     * @param revision 要求したプログラム世代。
+     * @return 現在コードならtrue。
+     */
+    bool currentProgram(uint32_t revision);
+    /**
+     * @brief 保持コードの長さを返信する。
+     */
+    void query();
+    /**
+     * @brief 未確定のPC転送だけを破棄し、返信する。
+     */
+    void clear();
+    /**
+     * @brief 同じ停止のSnapshotを選択し、Data公開後に位置・長さを返信する。
+     * @param stopId 対象の停止ID。
+     * @param offset Snapshot内のバイト位置。
+     */
+    void chunk(uint32_t stopId, uint32_t offset);
+    /**
+     * @brief 同じ停止から再開・ステップし、消費した停止IDを返信する。
+     * @param action 宣言順のContinue/Over/In/Outに対応する0〜3。VMのDebugActionと共通。
+     * @param stopId 対象の停止ID。
+     */
+    void execute(uint8_t action, uint32_t stopId);
+    /**
+     * @brief PCを共通受信器へ渡し、封印後に全件を検証・適用して返信する。
+     * @param layout 生成した行PCまたはステップPCの接続表。
+     * @param data 受信した固定コピー。
+     * @param length 受信長。
+     */
+    void upload(const uroa::wire::UploadLayout &layout, const uint8_t *data, size_t length);
     /**
      * @brief 一覧を検証し、行ブレークポイントまたはステップ用停止点を全置換する。
      * @return 全検証成功時true。
@@ -112,7 +148,7 @@ class BytecodeDebugger {
     bool enabled_ = false; ///< process()が更新する、現接続でデバッグ要求を処理できる状態。
     ControlSession session_{}; ///< process()が採用した通信経路と接続世代。返信と失効判定に使う。
     uint32_t revision_ = 0; ///< 命令フラグと停止点を設定したプログラム世代。process()が照合する。
-    uint16_t requestId_ = 0; ///< 現在の接続で最後に受理した要求ID。handle()が単調増加を検査する。
+    uint16_t requestId_ = 0; ///< 現在の接続で最後に受理した要求ID。begin(header)が単調増加を検査する。
     uint8_t operation_ = 0; ///< 直前に受理したデバッグ操作番号。reply()がACKへ格納する。
     uint8_t event_[uroa::wire::DebugEventLayout::
             ByteLength]{}; ///< 最後に配送した20バイトの状態イベント。publishState()が重複を除く。

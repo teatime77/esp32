@@ -1,6 +1,6 @@
 /**
  * @file control_rpc.generated.cpp
- * @brief device.protoの受理条件・機能振分け・応答作成。手動編集しない。
+ * @brief device.proto/wire.protoの受理条件・機能振分け・応答作成。手動編集しない。
  */
 #include "control_rpc.generated.h"
 #include <math.h>
@@ -178,6 +178,99 @@ namespace uroa {
                 }
                 default:
                     publishControlStatus(services.reply, static_cast<uint8_t>(StatusCode::CODE_FORMAT), command.sequence, 255);
+                    return;
+            }
+        }
+    }
+}
+#include "bytecode_debugger.h"
+namespace uroa {
+    namespace wire {
+        /**
+         * @copydoc DebugServer::dispatch
+         */
+        void DebugServer::dispatch(const uint8_t *data, size_t length, BytecodeDebugger &owner) {
+            const auto header = readDebugHeader(data);
+            if (!owner.begin(header)) {
+                return;
+            }
+            if (header.version != DebugHeaderLayout::versionDefault) {
+                owner.reply(DebugCode::Format);
+                return;
+            }
+            switch (header.op) {
+                case DebugOperation::Query:
+                {
+                    if (length != DebugHeaderLayout::ByteLength || header.revision != 0) {
+                        owner.reply(DebugCode::Format);
+                        return;
+                    }
+                    owner.query();
+                    return;
+                }
+                case DebugOperation::Chunk:
+                {
+                    if (!owner.currentProgram(header.revision)) {
+                        return;
+                    }
+                    if (length != DebugChunkLayout::ByteLength) {
+                        owner.reply(DebugCode::Format);
+                        return;
+                    }
+                    const auto packet = readDebugChunk(data);
+                    owner.chunk(packet.stopId, packet.offset);
+                    return;
+                }
+                case DebugOperation::Clear:
+                {
+                    if (!owner.currentProgram(header.revision)) {
+                        return;
+                    }
+                    if (length != DebugHeaderLayout::ByteLength) {
+                        owner.reply(DebugCode::Format);
+                        return;
+                    }
+                    owner.clear();
+                    return;
+                }
+                case DebugOperation::Continue:
+                case DebugOperation::Over:
+                case DebugOperation::In:
+                case DebugOperation::Out:
+                {
+                    if (!owner.currentProgram(header.revision)) {
+                        return;
+                    }
+                    if (length != DebugExecuteLayout::ByteLength) {
+                        owner.reply(DebugCode::Format);
+                        return;
+                    }
+                    const auto packet = readDebugExecute(data);
+                    owner.execute(header.op - DebugOperation::Continue, packet.stopId);
+                    return;
+                }
+                case DebugOperation::Begin:
+                case DebugOperation::Data:
+                case DebugOperation::Commit:
+                {
+                    if (!owner.currentProgram(header.revision)) {
+                        return;
+                    }
+                    owner.upload(BreakpointsUpload, data, length);
+                    return;
+                }
+                case DebugOperation::PointsBegin:
+                case DebugOperation::PointsData:
+                case DebugOperation::PointsCommit:
+                {
+                    if (!owner.currentProgram(header.revision)) {
+                        return;
+                    }
+                    owner.upload(PointsUpload, data, length);
+                    return;
+                }
+                default:
+                    owner.reply(DebugCode::Format);
                     return;
             }
         }
