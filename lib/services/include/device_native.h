@@ -14,6 +14,7 @@
 class DeviceNative : public device_api::Backend {
     public:
     using Error = BytecodeVM::Error;
+
     /**
      * @brief 専用測定タスクとの受渡し。すべてloop()から呼ぶ。
      */
@@ -22,6 +23,7 @@ class DeviceNative : public device_api::Backend {
         void (*enable)(bool active); ///< VMの測定要求だけを開始・解除する。
         Error (*read)(float &millimetres); ///< 未測定ならNativePending、測定失敗ならNativeFailure。
     };
+
     bool i2cReady = false; ///< setup()がWire.begin()の結果を設定する。以降は参照だけ。
     /**
      * @brief 既存のドライバーと測定要求を借用する。
@@ -29,8 +31,10 @@ class DeviceNative : public device_api::Backend {
      * @param servos サーボ。
      * @param imu IMU。
      * @param distance 距離の受渡し。
+     * @param display 教材側から受け取る表示設定。
      */
-    DeviceNative(TwoWire &wire, uroa::Pca9685Servos &servos, uroa::Mpu6050 &imu, DistanceCallbacks distance);
+    DeviceNative(TwoWire &wire, uroa::Pca9685Servos &servos, uroa::Mpu6050 &imu, DistanceCallbacks distance,
+        const uroa::Ssd1306Display::Config &display);
     /**
      * @brief VMの出力を停止し、機器ハンドルを無効化する。
      */
@@ -148,7 +152,8 @@ class DeviceNative : public device_api::Backend {
      * @param color 色。
      * @return 実行結果。
      */
-    Error Display_draw_rect(uint32_t receiver, int32_t x, int32_t y, int32_t width, int32_t height, int32_t color) override;
+    Error Display_draw_rect(
+        uint32_t receiver, int32_t x, int32_t y, int32_t width, int32_t height, int32_t color) override;
     /**
      * @brief 円を描く。
      * @param receiver ハンドル。
@@ -204,6 +209,7 @@ class DeviceNative : public device_api::Backend {
         Distance,
         Display
     };
+
     /**
      * @brief 1実行で保持するハンドル情報。
      */
@@ -214,6 +220,7 @@ class DeviceNative : public device_api::Backend {
         uint8_t mode = 0; ///< Servoの操作モード。0=角度、1=速度。構築時に固定する。
         bool ownsOutput = false; ///< このVMオブジェクトが有効化したサーボ出力か。reset()の停止対象を示す。
     };
+
     /**
      * @brief ハンドルと種別を検査する。
      * @param handle 対象。

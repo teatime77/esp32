@@ -183,13 +183,16 @@ namespace uroa {
         }
     }
 }
-#include "bytecode_debugger.h"
+#include "debug_service.h"
 namespace uroa {
     namespace wire {
         /**
          * @copydoc DebugServer::dispatch
          */
-        void DebugServer::dispatch(const uint8_t *data, size_t length, BytecodeDebugger &owner) {
+        void DebugServer::dispatch(const uint8_t *data, size_t length, DebugService &owner) {
+            if (data == nullptr || length < DebugHeaderLayout::ByteLength) {
+                return;
+            }
             const auto header = readDebugHeader(data);
             if (!owner.begin(header)) {
                 return;
@@ -247,26 +250,6 @@ namespace uroa {
                     }
                     const auto packet = readDebugExecute(data);
                     owner.execute(header.op - DebugOperation::Continue, packet.stopId);
-                    return;
-                }
-                case DebugOperation::Begin:
-                case DebugOperation::Data:
-                case DebugOperation::Commit:
-                {
-                    if (!owner.currentProgram(header.revision)) {
-                        return;
-                    }
-                    owner.upload(BreakpointsUpload, data, length);
-                    return;
-                }
-                case DebugOperation::PointsBegin:
-                case DebugOperation::PointsData:
-                case DebugOperation::PointsCommit:
-                {
-                    if (!owner.currentProgram(header.revision)) {
-                        return;
-                    }
-                    owner.upload(PointsUpload, data, length);
                     return;
                 }
                 default:

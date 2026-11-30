@@ -4,7 +4,7 @@
  */
 #pragma once
 #include "uroa_rpc.generated.h"
-#include "control_session.h"
+#include "control_context.h"
 
 namespace uroa {
     namespace rpc {
@@ -86,7 +86,7 @@ namespace uroa {
     }
 }
 #include <uroa_wire.generated.h>
-class BytecodeDebugger;
+class DebugService;
 namespace uroa {
     namespace wire {
         /**
@@ -99,7 +99,7 @@ namespace uroa {
              * @param length コピーの有効長。
              * @param owner その要求を処理する所有者。
              */
-            static void dispatch(const uint8_t *data, size_t length, BytecodeDebugger &owner);
+            static void dispatch(const uint8_t *data, size_t length, DebugService &owner);
         };
     }
 }

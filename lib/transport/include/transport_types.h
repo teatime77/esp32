@@ -19,6 +19,12 @@ enum class ControlSource : uint8_t {
  * @brief 受信時に値コピーする接続識別。現在状態の正本はdriverが持つ。
  */
 struct ControlSession {
+    /**
+     * @brief 通信経路と世代を値として保持する。
+     * @param source 受信元または送信先。
+     * @param generation 接続世代。
+     */
+    ControlSession(ControlSource source = ControlSource::Ble, uint32_t generation = 0);
     ControlSource source = ControlSource::Ble; ///< 通信経路。
     uint32_t generation = 0; ///< 接続または操作権の世代。
 };
@@ -73,8 +79,7 @@ struct TransportCallbacks {
      * @param session 受信時の認証・接続識別。
      * @details 通信タスクから呼べる。受け手が必要な量をこの境界で保持する。
      */
-    void (*received)(void *context, uint16_t channel, uroa::RpcByteView bytes,
-        const ControlSession &session) = nullptr;
+    void (*received)(void *context, uint16_t channel, uroa::RpcByteView bytes, const ControlSession &session) = nullptr;
     /**
      * @brief 一件のローカル送信が終わり、入力領域を解放できることを伝える。
      * @param context 通知先の所有者。
@@ -83,8 +88,7 @@ struct TransportCallbacks {
      * @param session 送信先の接続識別。
      * @details tickから呼び、sendの戻りより前には同期的に呼ばない。
      */
-    void (*sent)(void *context, uint32_t operationId, uroa::RpcCode code,
-        const ControlSession &session) = nullptr;
+    void (*sent)(void *context, uint32_t operationId, uroa::RpcCode code, const ControlSession &session) = nullptr;
     /**
      * @brief 接続状態・操作権の変更を伝える。
      * @param context 通知先の所有者。
@@ -93,6 +97,5 @@ struct TransportCallbacks {
      * @param code 変更理由。正常な利用開始はOk。
      * @details tickから呼ぶ。Rpcが旧要求を失効させる。
      */
-    void (*changed)(void *context, TransportState state, const ControlSession &session,
-        uroa::RpcCode code) = nullptr;
+    void (*changed)(void *context, TransportState state, const ControlSession &session, uroa::RpcCode code) = nullptr;
 };

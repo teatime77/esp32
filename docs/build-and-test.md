@@ -1,5 +1,40 @@
 # ビルドと検証
 
+## BLE接続失敗・起動時無出力の診断（2026-11-30）
+
+ブラウザーのGATT接続失敗と、RESET後もCOM6のシリアルモニターに出力がない症状を調査した。ユーザーがモニターを終了した後、実機のROMへ接続して読み取り診断を行った。ESP32-S3 revision v0.2、内蔵Flash 4MB・PSRAM 2MB、USB Serial/JTAGを確認した。設定上のPSRAM使用は変更していない。
+
+読み取り時点のアプリ領域1,110,048バイトは、当時のfirmware.binと全バイトが一致した。パーティション表もビルド成果物と一致した。アプリ・表の書き込み不足は確認されなかったが、これをアプリの実行成功とは扱わない。通常リセット後・watchdogリセット後とも、こちらのシリアル受信でも起動出力を取得できなかった。coredump領域の先頭512バイトは消去状態だった。過去の切断ログに理由番号がなく、BLE失敗の原因はまだ特定できていない。
+
+診断のため[main.cpp](../app/diagram-control/src/main.cpp)へリセット理由とサービス開始・完了のログを追加し、USB出力の開始待ちを1秒にした。[diagram_services.cpp](../lib/services/src/diagram_services.cpp)には機器生成・I2C・Wi-Fi・BLEの初期化到達ログを追加した。機能・通信・認証を変更する修正ではない。読み取った実機アプリはuroaの無視対象tmpに保存し、フラッシュ全消去やNVSの変更は行っていない。
+
+起動ログ追加版は、現在のdefault_envs = supermini_esp32s3を-j 1でビルド成功した（632.74秒）。前節と同じ一時GCCメモリー回収設定を使用した。RAM 67,512 / 327,680バイト、Flash 1,110,125 / 1,310,720バイト、firmware.binは1,110,496バイト。ログはuroaのtmp/rpc-boot-diagnostic-build.log。両リポジトリーのgit diff --checkも成功した。
+
+ユーザーの承認後、COM6のapp0（0x10000）だけへ起動ログ追加版を書き込み、esptoolの検証が成功した。起動直後の直接受信で、リセット理由、機器生成、I2C=OK、Wi-Fi開始、BLE広告開始、diagram-control readyまで確認した。起動ログはuroaのtmp/rpc-device-boot.log、書き込みログはtmp/rpc-boot-diagnostic-upload.log。以前の無出力の原因はまだ切り分けられておらず、ログ取得の回復をBLE接続障害の解消とは扱わない。BLE接続の確認を継続する。
+
+その後、シリアル直接受信中のブラウザー再試行でもGATT接続失敗が再現し、ESP32側に接続・切断ログはなかった。WindowsのBluetoothLEDevice APIでも、同じ基板への未キャッシュGATTサービス取得はUnreachable、ConnectionStatusはDisconnected、アクセス許可はAllowedだった。ESP32の起動とアプリ一致は確認済みだが、ブラウザー外でも接続失敗が再現しており、無線接続・Windowsスタック・ESP32のBLE層の原因は未確定。TP-Link BluetoothアダプターのPnP再起動はAccess is deniedとなり実行できず、ユーザーへBluetoothのオフ・オンによる再試行とブラウザーのdevice-logを依頼した。Windowsの登録機器・認証情報は削除していない。テスト・模擬テストは実行していない。
+
+## Protocol・transport・Rpcと既存機能の移行（2026-11-30）
+
+対称な共通基盤を実装し、機器・プログラム・デバッグ・Browser通知・Wi-Fi設定を接続した。app/srcはmain.cppとdevice_name.cppだけとし、機能層をlib/services、共有VMをlib/vm、カメラをlib/cameraへ移した。現行構成は[architecture](architecture.md)、詳細な仕様・行数と後続の言語・VM拡張はuroaの[完成形仕様](../../uroa/docs/diagram/python/rpc-specification.md)・[計画](../../uroa/docs/diagram/python/rpc-implementation-plan.md)を参照する。
+
+最終変更を含む現在のdefault_envs = supermini_esp32s3だけを、app/diagram-controlを作業ディレクトリーとしてビルドした。別環境の指定とUploadは行っていない。
+
+```powershell
+Get-Content platformio.ini
+& C:/Users/hamad/.platformio/penv/Scripts/platformio.exe run -j 1
+```
+
+上記ビルドでは、ホストのメモリー不足を回避するため、一時補助スクリプトでGCCのCCFLAGSへ`--param=ggc-min-expand=5`と`--param=ggc-min-heapsize=32768`を追加した。PLATFORMIO_EXTRA_SCRIPTSに既存の短縮スクリプトと一時スクリプトを改行で指定し、実行後は環境変数を復元した。最適化・ボード・アプリ定義は維持した。通常設定では-j 2と-j 1の両方でcc1plusのメモリー確保失敗が起きたが、この設定で依存ライブラリーを含む最終ビルドが成功した（578.72秒）。RAM 67,512 / 327,680バイト、Flash 1,109,685 / 1,310,720バイト。ログはuroaの作業用tmp/rpc-firmware-final.log。
+
+WindowsのGCC引数長制限には[short-sdk-paths.py](../bin/short-sdk-paths.py)を追加した。実際に選ばれたSDKへプロジェクト内.pioから短いジャンクションを作り、SDKの内容を変更せずinclude引数を短縮する。
+
+共有VMのWasmも、移動後のソースを参照するbrowser/build.pyで再ビルドに成功した。取得済みEmscripten 4.0.23を使い、EMSDK_PYTHONとEM_CONFIGを既存SDKへ指定した。uroa/public/diagram/runtime/v1のJS・Wasm・assets.jsonに差分はない。
+
+uroaの生成器による33メソッド・20生成物の照合、両リポジトリーのgit diff --check、保存専用lib/protocol-legacyに差分がないことを確認した。Web側の型・公開ビルド・成果物の静的確認も成功した（Vite 25.07秒、92 WebGPU資産）。詳細は[uroaの記録](../../uroa/docs/build-and-test.md)を参照する。
+
+テスト・模擬テストの作成／実行、ブラウザー操作、実BLE／Wi-Fi、Upload・実機確認は行っていない。他のボード環境とXIAO専用カメラ本体も未確認。共通Rpcの結果配送と、後続のPython Future構文・VM値への反映を区別する。以下の過去記録のパス・未実装表記は記録時点の状態である。
+
 ## RPC共通基盤：生成したデバッグ振分けの接続（2026-11-29）
 
 uroaの[計画](../../uroa/docs/diagram/python/rpc-implementation-plan.md)の最小共通基盤を先行する代表経路として、デバッグを接続した。[wire.proto](../../uroa/diagram/rpc/wire.proto)のservice/rpcから、固定要求の長さ・版の検査、復号と機能への振分けを教材側[control_rpc.generated.h/.cpp](../app/diagram-control/include/control_rpc.generated.h)へ生成した。[BytecodeDebugger](../app/diagram-control/include/bytecode_debugger.h)には要求番号・コード世代の受付と、Snapshot選択・PC検証／適用・VM再開の型付きハンドラーを残す。新しい仮想関数・永続状態・受信領域は追加していない。宣言は.h、実装は.cppとし、Protocolから教材クラスへ依存させない。

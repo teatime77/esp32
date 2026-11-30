@@ -1,65 +1,41 @@
 # diagram-control
 
-RPC生成化1〜6では機器一覧・Telemetry・コード転送・デバッグ・Python RPCとWi-Fiの外側の読み書きを生成codecへ接続した。生成元は[wire.proto](../../../uroa/diagram/rpc/wire.proto)・[transport.proto](../../../uroa/diagram/rpc/transport.proto)、生成・ビルド手順は[検証記録](../../docs/build-and-test.md)を参照する。必要な生成方向だけを残し、Protocolの旧codec窓口・重複型／番号も整理した。認証・実行世代とloop()での機器／VM処理は既存の所有者が担当する。
+基板設定を渡して、共通protocol・transport・Rpcと機能servicesを利用する教材アプリ。通信形式・待ち列・分割・期限をapp/srcへ置かない。ブラウザーとファームウェアは一緒に更新する。
 
-教材の通信簡略化の初回改善では、コード・PC一覧・Snapshot・Python RPC登録の追加CRCとデバッグの自動再送を削除した。変更した通信はブラウザとファームウェアを一緒に更新する。長さ・容量・受信位置・世代とコード／PCの意味検証は維持する。通信手順の生成・共通化は[第4段階の計画](../../../uroa/docs/diagram/python/rpc-implementation-plan.md)で継続する。
-
-4-Aでは、コード・行PC・ステップPCの転送接続表、結果照合・返信生成・期限を`.proto`から生成し、[WireUpload](include/wire_upload.h)で領域確保・位置確認・蓄積・封印・無進捗期限を共有する。ブラウザの重複した詳細検証を削除し、内容はESP32で採用前に検証する。IDの寿命・接続世代、状態・値の所有とVM操作は各所有者が担当する。4-Aは実装・静的確認・ビルドまで完了し、実通信・実機は未確認。既存機器等への展開は4-Bで行う。
-
-4-Bの初回改善では、機器一覧の全件復号・検証を生成処理へ置換した。main.cppは生成した型付きの一時出力が全件成功した場合だけ一覧を確定し、STREAMを停止する。ブラウザのブロックも登録情報・測定値の受渡しだけを行い、バイト処理を持たない。4-B全体は進行中で、残作業と未確認範囲は計画・検証記録を参照する。
-
-4-Bの継続作業ではPython RPC登録を同じ転送接続表・共通受信器へ接続し、既存の固定登録バッファーを借用する形にした。Result／要求Eventの照合と返信生成も宣言へ集約した。その後、動的署名のハッシュ生成・転送・照合を削除し、RPC表を同じ接続の次のVM開始へ1回だけ結び付ける形へ変更した。操作別の生成接続・振分け等は残作業で、Future等は未着手。通信の正本は[rpc-protocol.ts](../../../uroa/diagram/ts/ble-wifi/rpc-protocol.ts)と[wire.proto](../../../uroa/diagram/rpc/wire.proto)、今回の確認範囲は[検証記録](../../docs/build-and-test.md)を参照する。
-
-RPC通信はversion 3へ更新した。ブラウザとファームウェアを一緒に更新し、Pythonコードを再ビルド・送信する。公開メソッドの型検査と基本機器APIの固定ABIは維持する。
-
-4-BのSnapshot取得では、位置・長さと再開の停止IDの照合を生成処理へ移し、ブラウザのACK後のData読取り・最終領域へのコピーと分割反復を共通化した。全体・チャンク上限は生成値をESP32の選択処理・VMと共有する。通信の配置・版は維持した。その後の要求生成・振分けへの接続は次段落を参照する。今回の確認範囲は[検証記録](../../docs/build-and-test.md)を参照する。
-
-共通基盤を先に揃える方針へ改訂し、代表経路のデバッグ要求を[wire.proto](../../../uroa/diagram/rpc/wire.proto)のservice/rpcへ接続した。要求組立てと、教材側[生成サービス](include/control_rpc.generated.h)の形式検査・振分けを生成し、[BytecodeDebugger](include/bytecode_debugger.h)にはコード世代の受付と型付きの機能本体を残す。型・ESP32ビルドに加え、Web公開ビルド・成果物の静的確認も再実行で完了した。次に他分野の残る接続をまとめて移行する。手順と残作業は[計画](../../../uroa/docs/diagram/python/rpc-implementation-plan.md)・検証記録を参照する。
-
-uroaのdiagramからESP32の角度・連続回転サーボとIMUをBLEまたはWi-Fiで操作するアプリ。既存の`uroa/esp32-ble-lab/firmware`をもとに、新しい共通ライブラリーの公開状態APIへ移行した。ESP32 DevKit V1、XIAO ESP32-S3 Sense、ESP32-S3 SuperMiniを対象とし、SenseではWi-Fi接続時にJPEGカメラも使える。
+実装済み範囲と未確認範囲は[ビルド記録](../../docs/build-and-test.md)、機能拡張の順序は[計画](../../../uroa/docs/diagram/python/rpc-implementation-plan.md)を参照する。共通Rpcの値・結果配送と、後続のPython Future構文・VM反映を区別する。
 
 ## 構成
 
-| ファイル | 役割 |
+| ソース | 担当 |
 |---|---|
-| [include/config.h](include/config.h) | ピン、角度・パルス範囲、UUID、期限、教材用の公開設定 |
-| [include/device_name.h](include/device_name.h)・[src/device_name.cpp](src/device_name.cpp) | 基板固有番号を含むBLE／Wi-Fi表示名の生成 |
-| [src/main.cpp](src/main.cpp) | 指令キュー、停止、サーボ補間、IMU・距離通知、超音波測定タスクとBLE/Wi-Fi連携 |
-| [include/control_rpc.generated.h](include/control_rpc.generated.h)・[src/control_rpc.generated.cpp](src/control_rpc.generated.cpp) | device.protoから生成する通常指令の受理・型付き振分け・Status作成。手動編集しない |
-| [include/control_transport.h](include/control_transport.h)・[src/control_transport.cpp](src/control_transport.cpp) | 通常通信の接続照合とStatus・Telemetryの共通配送 |
-| [include/control_session.h](include/control_session.h) | BLE／Wi-Fiの受信元と接続世代、loop()の停止優先コンテキスト |
-| [include/bytecode_receiver.h](include/bytecode_receiver.h)・[src/bytecode_receiver.cpp](src/bytecode_receiver.cpp) | 分割バイトコードの検証・RAM保持・確定世代の更新 |
-| [include/bytecode_vm.h](include/bytecode_vm.h)・[src/bytecode_vm.cpp](src/bytecode_vm.cpp) | 値スロットVMとネイティブ呼出しの登録API。loop()から最大128命令ずつ実行 |
-| [include/bytecode_heap.h](include/bytecode_heap.h)・[src/bytecode_heap.cpp](src/bytecode_heap.cpp) | VMのGCヒープ基盤。確保・根・回収点と未対応範囲はVMとヒープの仕様コメントを参照 |
-| [include/numpy_native.h](include/numpy_native.h)・[src/numpy_native.cpp](src/numpy_native.cpp) | 数値・object NumPyサブセットの生成・全軸添字・属性。共有関数IDとoptionIdでVMから接続 |
-| [include/bytecode_debugger.h](include/bytecode_debugger.h)・[src/bytecode_debugger.cpp](src/bytecode_debugger.cpp) | BLE／Wi-Fiのブレークポイント一覧と停止Snapshotの通信 |
-| [include/device_api.generated.h](include/device_api.generated.h)・[src/device_api.generated.cpp](src/device_api.generated.cpp) | device.pyiから生成する型・スタブ・ABIハッシュ・ID表 |
-| [include/device_native.h](include/device_native.h)・[src/device_native.cpp](src/device_native.cpp) | 既存ドライバーを使うPython機器APIの実装 |
-| [include/network.h](include/network.h)・[src/network.cpp](src/network.cpp) | WifiNetworkへ設定・カメラ処理を渡す |
-| [include/camera.h](include/camera.h)・[src/camera.cpp](src/camera.cpp) | Senseのカメラ初期化・公開atomic・JPEG応答 |
-| [platformio.ini](platformio.ini) | 対象基板と共通ライブラリーの相対参照 |
+| [src/main.cpp](src/main.cpp) | 基板設定をDiagramConfigへ渡し、begin／tickを呼ぶ |
+| [include/config.h](include/config.h) | ピン・校正値・周期・教材用設定 |
+| [src/device_name.cpp](src/device_name.cpp) | 基板名と固有番号の生成 |
+| [lib/services](../../lib/services/README.md) | 機器、プログラム、デバッグ、Browser公開表の接続 |
+| [lib/protocol](../../lib/protocol/README.md)・[transport](../../lib/transport/README.md)・[rpc](../../lib/rpc/README.md) | 生成形式と共通通信 |
+| [lib/vm](../../lib/vm/README.md) | ESP32とブラウザーが共有するVM |
+| [lib/camera](../../lib/camera/README.md) | XIAOの画像取得 |
+| [platformio.ini](platformio.ini) | 現在のdefault_envsとライブラリー依存 |
 
-`.h`に宣言、`.cpp`に実装を置く。`imu.available`や`servos.states[ch]`を直接参照し、通信状態は`connected.load()`・`generation.load()`で読む。カメラも`cameraReady.load()`で参照し、値を返すだけの`cameraAvailable()`は作らない。
-
-BLE／Wi-Fiの表示名と基板固有番号の形式は[device_name.cppの仕様コメント](src/device_name.cpp)を参照する。起動時のシリアルログ`Device name:`でも生成した名前を確認できる。
+仕様は各ソースのコメントを参照する。起動時・再接続時にサーボを自動有効化しない。
 
 ## Pythonバイトコードの実行
 
-プログラム転送・VM操作・デバッグの両経路の分担は[bytecode-transfer.ts](../../../uroa/diagram/ts/ble-wifi/bytecode-transfer.ts)と[debug-protocol.ts](../../../uroa/diagram/ts/ble-wifi/debug-protocol.ts)、受信元への配送は[ControlTransport](include/control_transport.h)、Wi-Fiの独立したRead窓口は[uroa_wifi.cppのcontrolValueHTTP()](../../lib/wifi/src/uroa_wifi.cpp)を参照する。
+プログラム転送・VM操作・デバッグの両経路の分担は[bytecode-transfer.ts](../../../uroa/diagram/ts/ble-wifi/bytecode-transfer.ts)と[debug-protocol.ts](../../../uroa/diagram/ts/ble-wifi/debug-protocol.ts)、受信元への配送は[ControlTransport](../../lib/transport/include/uroa_transport.h)、Wi-Fiの独立したRead窓口は[uroa_wifi.cppのcontrolValueHTTP()](../../lib/wifi/src/uroa_wifi.cpp)を参照する。
 
-デバッグ通信の入口と担当範囲は[bytecode_debugger.cpp](src/bytecode_debugger.cpp)、通信仕様の正本はuroaの[debug-protocol.ts](../../../uroa/diagram/ts/ble-wifi/debug-protocol.ts)、呼出し例は[device-connection.tsのsendBreakpoints()](../../../uroa/diagram/ts/ble-wifi/device-connection.ts)を参照する。行と命令PCの対応は[bytecode.ts](../../../uroa/diagram/ts/python/bytecode.ts)、停止時の最大化・所有権・操作は[PythonBlock](../../../uroa/diagram/ts/python/python-block.ts)、変数・構造体・Call Stackの表示は[debugger-view.ts](../../../uroa/diagram/ts/python/debugger-view.ts)、再開と3種のステップ制御は[BytecodeVM::resumeDebug()](src/bytecode_vm.cpp)を参照する。ビルドと未確認の通信・実機境界は[検証記録](../../docs/build-and-test.md)に置く。
+デバッグ通信の入口と担当範囲は[DebugService](../../lib/services/src/debug_service.cpp)、通信仕様の正本はuroaの[debug-protocol.ts](../../../uroa/diagram/ts/ble-wifi/debug-protocol.ts)、呼出し例は[device-connection.tsのsendBreakpoints()](../../../uroa/diagram/ts/ble-wifi/device-connection.ts)を参照する。行と命令PCの対応は[bytecode.ts](../../../uroa/diagram/ts/python/bytecode.ts)、停止時の最大化・所有権・操作は[PythonBlock](../../../uroa/diagram/ts/python/python-block.ts)、変数・構造体・Call Stackの表示は[debugger-view.ts](../../../uroa/diagram/ts/python/debugger-view.ts)、再開と3種のステップ制御は[BytecodeVM::resumeDebug()](../../lib/vm/src/bytecode_vm.cpp)を参照する。ビルドと未確認の通信・実機境界は[検証記録](../../docs/build-and-test.md)に置く。
 
-PythonBlockのStartによる一括転送・検証後開始、受信領域と通信サイズの正本は[Web側の転送仕様コメント](../../../uroa/diagram/ts/ble-wifi/bytecode-transfer.ts)と[受信器](src/bytecode_receiver.cpp)を参照する。旧開発用送信ボタンは削除済み。VMはバイナリversion=7に対応し、ABI・登録API・呼出しと参照共有の検査は[VM仕様](src/bytecode_vm.cpp)を参照する。ユーザークラス・既存record・数値／object ndarrayはGC本体で扱う。構築・属性アクセス・ネイティブ変換は同ソース、NumPyの対応範囲は[numpy_native.cpp](src/numpy_native.cpp)、参照のclassId表示は[debugger-view.ts](../../../uroa/diagram/ts/python/debugger-view.ts)を参照する。
+PythonBlockのStartによる一括転送・検証後開始、受信領域と通信サイズの正本は[Web側の転送仕様コメント](../../../uroa/diagram/ts/ble-wifi/bytecode-transfer.ts)と[受信器](../../lib/services/src/program_service.cpp)を参照する。旧開発用送信ボタンは削除済み。VMはバイナリversion=7に対応し、ABI・登録API・呼出しと参照共有の検査は[VM仕様](../../lib/vm/src/bytecode_vm.cpp)を参照する。ユーザークラス・既存record・数値／object ndarrayはGC本体で扱う。構築・属性アクセス・ネイティブ変換は同ソース、NumPyの対応範囲は[numpy_native.cpp](../../lib/vm/src/numpy_native.cpp)、参照のclassId表示は[debugger-view.ts](../../../uroa/diagram/ts/python/debugger-view.ts)を参照する。
 
-開始・停止と最終状態の担当は[main.cpp](src/main.cpp)、停止値・ステップ操作は[BytecodeDebugger](src/bytecode_debugger.cpp)を参照する。生成スタブはsetup()で登録する。機器ごとの単位・初期化・制約は[DeviceNative](src/device_native.cpp)、待機・呼出しは[BytecodeVM::callNative](src/bytecode_vm.cpp)を参照する。Flash保存は未実装。
+開始・停止と最終状態の担当は[diagram_services.cpp](../../lib/services/src/diagram_services.cpp)、停止値・ステップ操作は[DebugService](../../lib/services/src/debug_service.cpp)を参照する。生成スタブはサービスの初期化時に登録する。機器ごとの単位・初期化・制約は[DeviceNative](../../lib/services/src/device_native.cpp)、待機・呼出しは[BytecodeVM::callNative](../../lib/vm/src/bytecode_vm.cpp)を参照する。Flash保存は未実装。
 
 Python VMから呼ぶC数値カーネルの概要は[簡易版](docs/numeric-kernel-overview.md)、接続設計は[詳細版](docs/numeric-kernel.md)を参照する。構文・意味解析、型付き中間表現、共通Cと登録情報の生成、ブラウザ用VM・Cコンパイラー・同期実行の接続まで実装済み。PythonBlockの実行先で「ブラウザ」を選び、Startで実行する。使い方と資産生成は[ブラウザ用ホスト](browser/README.md)を参照する。ESP32は従来のversion 7を使い、カーネルの組込みは後続工程とする。
 
-ESP32→ブラウザVMのRPCは、[段階別計画](../../../uroa/docs/diagram/python/rpc-implementation-plan.md)の第3段階まで実装した。BLEの戻り値なし・整数0〜1引数を扱い、PythonBlockをブラウザ用・ESP32用の各1個に分けてESP32側から開始する。ブラウザ用ホストのREADMEに操作例を記載した。登録と要求キューは[bytecode_rpc.h](include/bytecode_rpc.h)、通信契約は[rpc-protocol.ts](../../../uroa/diagram/ts/ble-wifi/rpc-protocol.ts)を参照する。Future・配列・Wi-Fi配送、Plotly.js・Three.jsは後続作業。実通信・実機は未確認。
+ESP32→ブラウザVMのRPCは、[段階別計画](../../../uroa/docs/diagram/python/rpc-implementation-plan.md)の第3段階まで実装した。BLE／Wi-Fiの共通基盤で戻り値なし・整数0〜1引数を扱い、PythonBlockをブラウザ用・ESP32用の各1個に分けてESP32側から開始する。ブラウザ用ホストのREADMEに操作例を記載した。登録と要求キューは[BrowserService](../../lib/services/include/browser_service.h)、通信契約は[rpc-protocol.ts](../../../uroa/diagram/ts/ble-wifi/rpc-protocol.ts)を参照する。Future・配列の言語・VM接続、Plotly.js・Three.jsは後続作業。実通信・実機は未確認。
 
 API変更後はuroaルートで`python diagram/python/generate-device-api.py`を実行し、JSONとC++の3成果物を一緒に更新する。生成物の一致確認は`--check`、JSONだけの生成は`--json-only`。ESP32のビルドは生成済みC++を使うため、ESP32リポジトリーだけでも可能。入力・生成の仕様は[生成プログラム](../../../uroa/diagram/python/generate-device-api.py)と[変換処理](../../../uroa/diagram/python/device_api_cpp.py)を参照する。
 
-数値NumPy配列の呼出し例。shapeの長さは関数の実行時に決まり、戻り値は本体参照を共有する。対応範囲・初期化・変換は[numpy_native.cpp](src/numpy_native.cpp)、型と配置は[semantic.ts](../../../uroa/diagram/ts/python/semantic.ts)のコメントを参照する。この例の実機実行は未確認。
+数値NumPy配列の呼出し例。shapeの長さは関数の実行時に決まり、戻り値は本体参照を共有する。対応範囲・初期化・変換は[numpy_native.cpp](../../lib/vm/src/numpy_native.cpp)、型と配置は[semantic.ts](../../../uroa/diagram/ts/python/semantic.ts)のコメントを参照する。この例の実機実行は未確認。
 
 ```python
 import numpy as np
@@ -74,7 +50,7 @@ pixel = image[-2, 2]
 print(f"{pixel}")
 ```
 
-object配列へ通常関数で生成した参照を格納する例。要素型の推論・合流は[semantic.ts](../../../uroa/diagram/ts/python/semantic.ts)、初期化・要素検査・Noneアクセスは[numpy_native.cpp](src/numpy_native.cpp)と[VM](src/bytecode_vm.cpp)を参照する。dtype=objectはnp.object_でも指定できる。この例の実機実行は未確認。
+object配列へ通常関数で生成した参照を格納する例。要素型の推論・合流は[semantic.ts](../../../uroa/diagram/ts/python/semantic.ts)、初期化・要素検査・Noneアクセスは[numpy_native.cpp](../../lib/vm/src/numpy_native.cpp)と[VM](../../lib/vm/src/bytecode_vm.cpp)を参照する。dtype=objectはnp.object_でも指定できる。この例の実機実行は未確認。
 
 ```python
 import numpy as np
@@ -92,7 +68,7 @@ item = items[0]
 print(f"{item.value}")
 ```
 
-PythonBlockから待機を使う例。`sleep`はimportなしで呼び出せる。単位・待機・取消とVMとの分担は[function_sleepの仕様コメント](src/device_native.cpp)を参照する。API追加でABI指紋が変わるため、更新したファームウェアと生成済みdevice-api.jsonを組み合わせ、バイトコードを再ビルド・送信する。
+PythonBlockから待機を使う例。`sleep`はimportなしで呼び出せる。単位・待機・取消とVMとの分担は[function_sleepの仕様コメント](../../lib/services/src/device_native.cpp)を参照する。API追加でABI指紋が変わるため、更新したファームウェアと生成済みdevice-api.jsonを組み合わせ、バイトコードを再ビルド・送信する。
 
 ```python
 while True:
@@ -100,13 +76,13 @@ while True:
     sleep(1.0)
 ```
 
-プログラムの経過時間はimportなしの`time()`で取得する。起点・精度・VMとの分担は[function_timeの仕様コメント](src/device_native.cpp)を参照する。API追加後は生成物とファームウェアを更新し、バイトコードを再ビルド・送信する。
+プログラムの経過時間はimportなしの`time()`で取得する。起点・精度・VMとの分担は[function_timeの仕様コメント](../../lib/services/src/device_native.cpp)を参照する。API追加後は生成物とファームウェアを更新し、バイトコードを再ビルド・送信する。
 
-三角関数はimportなしの`sin(angle)`・`cos(angle)`・`tan(angle)`で使う。単位・精度・不正値の扱いは[生成スタブのinvokeFloatUnary仕様コメント](src/device_api.generated.cpp)を参照する。
+三角関数はimportなしの`sin(angle)`・`cos(angle)`・`tan(angle)`で使う。単位・精度・不正値の扱いは[生成スタブのinvokeFloatUnary仕様コメント](../../lib/vm/src/device_api.generated.cpp)を参照する。
 
-数値関数は`min(a, b)`・`max(a, b)`・`floor(value)`・`ceil(value)`・`modf(value)`・`acos(value)`・`asin(value)`・`atan2(y, x)`・`abs(value)`を使える。引数と戻り値の仕様は[生成スタブのinvokeFloatUnary／invokeFloatBinaryコメント](src/device_api.generated.cpp)、宣言は[device.pyi](../../../uroa/diagram/python/device.pyi)を参照する。API追加後は生成済みJSONとファームウェアを更新し、バイトコードを再ビルド・送信する。
+数値関数は`min(a, b)`・`max(a, b)`・`floor(value)`・`ceil(value)`・`modf(value)`・`acos(value)`・`asin(value)`・`atan2(y, x)`・`abs(value)`を使える。引数と戻り値の仕様は[生成スタブのinvokeFloatUnary／invokeFloatBinaryコメント](../../lib/vm/src/device_api.generated.cpp)、宣言は[device.pyi](../../../uroa/diagram/python/device.pyi)を参照する。API追加後は生成済みJSONとファームウェアを更新し、バイトコードを再ビルド・送信する。
 
-SSD1306は[Adafruit SSD1306](https://github.com/adafruit/Adafruit_SSD1306)とGFXを使用する。配線と寸法の設定は[config.h](include/config.h)、実装上のフォント制限は[Display_print](src/device_native.cpp)を参照する。
+SSD1306は[Adafruit SSD1306](https://github.com/adafruit/Adafruit_SSD1306)とGFXを使用する。配線と寸法の設定は[config.h](include/config.h)、実装上のフォント制限は[Display_print](../../lib/services/src/device_native.cpp)を参照する。
 
 ## ビルドと書き込み
 
@@ -158,7 +134,7 @@ Wi-Fiで制御権を取得するとBLE指令を抑止し、BLEを遅延停止す
 
 バイナリ形式は[protocol.md](docs/protocol.md)を参照する。Commandは10byte、Statusは12byte、センサー通知はBLE・Wi-Fiとも後述のversion=3を使う。共通ライブラリーの範囲検査・補間・同期を利用する。
 
-DeviceInfoはBLE・Wi-Fiの共通窓口から登録する。配送・受付と検証完了の区別は[control-connection.tsのsendDeviceInfo()](../../../uroa/diagram/ts/ble-wifi/control-connection.ts)、ESP32の検証・置換は[main.cppのreceiveDeviceInfo()/handleDeviceInfo()](src/main.cpp)、Wi-Fiの窓口は[uroa_wifi.cppのdispatchControl()](../../lib/wifi/src/uroa_wifi.cpp)を参照する。
+DeviceInfoはBLE・Wi-Fiの共通窓口から登録する。配送・受付と検証完了の区別は[control-connection.tsのsendDeviceInfo()](../../../uroa/diagram/ts/ble-wifi/control-connection.ts)、ESP32の検証・置換は[diagram_services.cppの機器登録](../../lib/services/src/diagram_services.cpp)、Wi-Fiの窓口は[uroa_wifi.cppのdispatchControl()](../../lib/wifi/src/uroa_wifi.cpp)を参照する。
 
 センサー通知はversion=3の8バイトヘッダーに、DeviceInfo順でIMU（種別0・13バイト）と超音波距離（種別2・3バイト）を連結する。距離は20〜4000mmのuint16 little endian、未測定・失敗は`0xFFFF`。同種別の複数ブロックは同じ物理センサーの値を共有する。サーボは通知に含めず、IMU9AxisとCameraを含むSTREAMは未対応。距離だけならIMUは不要。距離のGPIO未割り当てや測定タスク確保失敗はHARDWAREエラー。DeviceInfo未受信はFORMATエラーになる。
 

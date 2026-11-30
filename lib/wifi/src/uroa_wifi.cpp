@@ -5,6 +5,9 @@
  * 認証・署名・接続世代・資格情報と通信タスクの所有は本ファイルが管理する。
  */
 #include "uroa_wifi.h"
+#include <protocol_constants.generated.h>
+#include <protocol_codec.generated.h>
+#include <uroa_protocol.h>
 #include "uroa_json.generated.h"
 #include <WiFi.h>
 #include <Preferences.h>
@@ -14,8 +17,36 @@
 #include <new>
 
 namespace uroa {
-    /** @brief 通信開始前のネットワークオブジェクトを構築する。 */
+    /**
+     * @brief 通信開始前のネットワークオブジェクトを構築する。
+     */
     WifiNetwork::WifiNetwork() = default;
+
+    /**
+     * @copydoc WifiNetwork::receiveChannel
+     */
+    bool WifiNetwork::receiveChannel(const String &path, const String &payload, uint32_t sessionGeneration) {
+        if (!receiveFrame || !connected.load() || sessionGeneration != generation.load() || payload.length() % 2 != 0) {
+            return false;
+        }
+        for (uint16_t channel = 1; channel <= static_cast<uint16_t>(ProtocolChannelId::RemoteData); channel++) {
+            ProtocolChannel info;
+            if (protocol_codec::channelInfo(channel, info) != RpcCode::Ok || !info.writable || path != info.httpPath) {
+                continue;
+            }
+            const size_t length = payload.length() / 2;
+            if (length > info.maximum) {
+                return false;
+            }
+            std::unique_ptr<uint8_t[]> bytes(new (std::nothrow) uint8_t[length == 0 ? 1 : length]);
+            if (!bytes || !unhex(payload, bytes.get(), length)) {
+                return false;
+            }
+            receiveFrame(channel, bytes.get(), length, sessionGeneration);
+            return true;
+        }
+        return false;
+    }
 
     /**
      * @brief 乱数を16進文字列へ変換する。
@@ -363,12 +394,13 @@ namespace uroa {
         owner = socketOwner;
         ready = false;
         haveIMU = false;
-        bytecodeResult_ = ControlValue{};
-        debugResult_ = ControlValue{};
-        debugEvent_ = ControlValue{};
-        debugData_ = ControlValue{};
         outputCounter = 0;
         ++generation;
+        if (!initializeControlValues(generation.load())) {
+            controlSession = "";
+            owner = -1;
+            return false;
+        }
         connected = true;
         callbacks_.session(true, generation);
         return true;
@@ -483,6 +515,49 @@ namespace uroa {
      * 各バイト形式と完了の範囲はWebのbytecode-transfer.ts/debug-protocol.tsを正本とする。
      * 認証失敗時のCORSはauthorizeHTTP()、認証成功後の全応答はこの関数が1回だけ設定する。
      */
+    bool WifiNetwork::initializeControlValues(uint32_t sessionGeneration) {
+        for (uint16_t channel = 1; channel < values_.size(); ++channel) {
+            ProtocolChannel info;
+            if (Protocol::channelInfo(channel, info) != RpcCode::Ok || !info.readable || info.httpPath == nullptr ||
+                strcmp(info.httpPath, "/events") == 0) {
+                continue;
+            }
+            auto &value = values_[channel];
+            if (value.capacity < info.maximum) {
+                value.data.reset(new (std::nothrow) uint8_t[info.maximum]);
+                value.capacity = value.data ? info.maximum : 0;
+            }
+            if (!value.data) {
+                return false;
+            }
+            ProtocolBuffer output(value.data.get(), value.capacity);
+            const auto result = protocol_codec::initialChannelValue(channel, output);
+            value.length = result == RpcCode::Ok ? output.length : 0;
+            protocol_codec::channelWindow(channel, value.data.get(), value.length, ProtocolChannelLimits::MaximumFrame);
+            value.generation = sessionGeneration;
+        }
+        return true;
+    }
+
+    /**
+     * @brief 生成した経路表でRead領域を選ぶ。呼出側がstateLock下で内容を読む。
+     * @param path 認証済みHTTP資源。
+     * @return 対応する領域。不明ならnullptr。
+     */
+    const WifiNetwork::ControlValue *WifiNetwork::generatedControlValue(const String &path) const {
+        for (uint16_t channel = 1; channel < values_.size(); ++channel) {
+            ProtocolChannel info;
+            if (Protocol::channelInfo(channel, info) == RpcCode::Ok && info.readable && info.httpPath != nullptr &&
+                path == info.httpPath) {
+                return &values_[channel];
+            }
+        }
+        return nullptr;
+    }
+
+    /**
+     * @copydoc WifiNetwork::controlValueHTTP
+     */
     esp_err_t WifiNetwork::controlValueHTTP(httpd_req_t *req) {
         uint32_t sessionGeneration = 0;
         if (!authorizeHTTP(req, "", &sessionGeneration)) {
@@ -496,13 +571,17 @@ namespace uroa {
         }
         xSemaphoreTake(stateLock, portMAX_DELAY);
         if (!connected.load() || !ready.load() || sessionGeneration != generation.load() ||
-            value->generation != sessionGeneration || value->length == 0) {
+            value->generation != sessionGeneration) {
             xSemaphoreGive(stateLock);
             httpd_resp_set_status(req, "503 Service Unavailable");
             return httpd_resp_send(req, "Result unavailable", HTTPD_RESP_USE_STRLEN);
         }
-        StaticJsonDocument<384> doc;
-        const String data = packetHex(value->data, value->length);
+        const String data = packetHex(value->data.get(), value->length);
+        DynamicJsonDocument doc(data.length() + 384);
+        if (doc.capacity() == 0) {
+            xSemaphoreGive(stateLock);
+            return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Out of memory");
+        }
         const String count = header(req, "X-Uroa-Counter");
         jsonwire::writeReadReply(doc.as<JsonObject>(), controlSession, count, data,
             hmac(controlSession + "|" + path.substring(1) + "|" + count + "|" + data));
@@ -619,7 +698,7 @@ namespace uroa {
         config.server_port = 80;
         config.ctrl_port = 32768;
         config.stack_size = 8192;
-        config.max_uri_handlers = 28;
+        config.max_uri_handlers = 48;
         config.recv_wait_timeout = 2;
         config.send_wait_timeout = 2;
         if (httpd_start(&httpServer, &config) != ESP_OK) {
@@ -978,55 +1057,33 @@ namespace uroa {
         }
     }
 
-    /** @brief 現世代の専用Read値をコピーする。@param value 出力先。@param data 内容。@param length 1〜20。@param sessionGeneration 世代。 */
-    void WifiNetwork::storeControlValue(
-        ControlValue &value, const uint8_t *data, size_t length, uint32_t sessionGeneration) {
-        if (length == 0 || length > sizeof value.data) {
-            return;
+    /**
+     * @copydoc WifiNetwork::publishChannel
+     */
+    bool WifiNetwork::publishChannel(uint16_t channel, const uint8_t *data, size_t length, uint32_t sessionGeneration) {
+        ProtocolChannel info;
+        if (protocol_codec::channelInfo(channel, info) != RpcCode::Ok || length > info.maximum ||
+            (length > 0 && data == nullptr) || !connected.load() || generation.load() != sessionGeneration) {
+            return false;
+        }
+        if (strcmp(info.httpPath, "/events") == 0) {
+            return publish(data, length, info.latest, sessionGeneration);
+        }
+        if (!info.readable || channel >= values_.size()) {
+            return false;
         }
         xSemaphoreTake(stateLock, portMAX_DELAY);
-        if (connected.load() && sessionGeneration == generation.load()) {
-            memcpy(value.data, data, length);
-            value.length = static_cast<uint8_t>(length);
+        auto &value = values_[channel];
+        bool stored = connected.load() && generation.load() == sessionGeneration && value.capacity >= length;
+        if (stored) {
+            if (length > 0) {
+                memcpy(value.data.get(), data, length);
+            }
+            value.length = length;
             value.generation = sessionGeneration;
         }
         xSemaphoreGive(stateLock);
-    }
-
-    /** @brief プログラム受付結果を更新する。@param data 内容。@param length 20。@param sessionGeneration 世代。 */
-    void WifiNetwork::publishBytecodeResult(const uint8_t *data, size_t length, uint32_t sessionGeneration) {
-        if (length == 20) {
-            storeControlValue(bytecodeResult_, data, length, sessionGeneration);
-        }
-    }
-
-    /** @brief デバッグACKを更新する。@param data 内容。@param length 20。@param sessionGeneration 世代。 */
-    void WifiNetwork::publishDebugResult(const uint8_t *data, size_t length, uint32_t sessionGeneration) {
-        if (length == 20) {
-            storeControlValue(debugResult_, data, length, sessionGeneration);
-        }
-    }
-
-    /** @brief 停止イベントを更新する。@param data 内容。@param length 20。@param sessionGeneration 世代。 */
-    void WifiNetwork::publishDebugEvent(const uint8_t *data, size_t length, uint32_t sessionGeneration) {
-        if (length == 20) {
-            storeControlValue(debugEvent_, data, length, sessionGeneration);
-        }
-    }
-
-    /** @brief 選択済み停止データを更新する。@param data 内容。@param length 1〜20。@param sessionGeneration 世代。 */
-    void WifiNetwork::publishDebugData(const uint8_t *data, size_t length, uint32_t sessionGeneration) {
-        storeControlValue(debugData_, data, length, sessionGeneration);
-    }
-
-    /** @brief StatusをACKキューへ渡す。@param data 通知。@param length 通知長。 */
-    void WifiNetwork::publishStatus(const uint8_t *data, size_t length) {
-        publish(data, length, false);
-    }
-
-    /** @brief センサー通知を最新値と通知キューへ渡す。@param data 通知。@param length 通知長。 */
-    void WifiNetwork::publishTelemetry(const uint8_t *data, size_t length) {
-        publish(data, length, true);
+        return stored;
     }
 
     /**
@@ -1036,35 +1093,41 @@ namespace uroa {
      * @param length データ長（バイト）。
      * @param telemetry センサー通知ならtrue、Statusならfalse。
      */
-    void WifiNetwork::publish(const uint8_t *data, size_t length, bool telemetry) {
-        if (!connected || !ready || length == 0 || length > MaxPacketLength) {
-            return;
+    bool WifiNetwork::publish(const uint8_t *data, size_t length, bool telemetry, uint32_t sessionGeneration) {
+        if (length == 0 || length > MaxPacketLength) {
+            return false;
+        }
+        xSemaphoreTake(stateLock, portMAX_DELAY);
+        if (!connected.load() || !ready.load() || generation.load() != sessionGeneration) {
+            xSemaphoreGive(stateLock);
+            return false;
         }
         if (telemetry) {
-            xSemaphoreTake(stateLock, portMAX_DELAY);
             memcpy(lastIMU, data, length);
             lastIMULength = length;
             haveIMU = true;
-            xSemaphoreGive(stateLock);
             if (owner < 0) {
-                return;
+                xSemaphoreGive(stateLock);
+                return true;
             }
         }
         Packet packet{};
         memcpy(packet.data, data, length);
         packet.length = length;
-        packet.generation_ = generation;
+        packet.generation_ = sessionGeneration;
+        xSemaphoreGive(stateLock);
         if (xQueueSend(outputQueue, &packet, 0) != pdTRUE) {
             stopControl();
+            return false;
         }
+        return true;
     }
 
     /**
      * @brief 認証済み窓口からの設定JSONを検査し、変更要求を専用タスクへ渡す。
      * @details 認証済みの設定窓口から呼ぶJSON操作。変更要求はネットワークタスクへ送る。
-     * BLE側のuroa_ble.cppのConfiguration::onWrite()から直接呼ばれるため、
-     * JSON解析領域はヒープへ確保し、応答を作るjsonReply()の呼出し前に解放する。
-     * BLEホストタスクのスタックへ要求・応答のJSON領域を同時に積まない。
+     * 完成した要求をservicesの制御ループから受け取る。JSON解析領域はヒープへ確保し、
+     * 応答を作るjsonReply()の呼出し前に解放する。通信コールバックから機器を操作しない。
      * @param input 認証済み窓口で受信した設定JSON。
      * @return 接続情報、受付結果またはエラーのJSON。
      */
@@ -1084,6 +1147,9 @@ namespace uroa {
             page = constrain(query.page, 0, 64);
         }
         if (jsonwire::provisionOperation(op) == jsonwire::ProvisionOperation::PROVISION_INFO ||
+            /**
+             * @copydoc jsonwire::provisionOperation
+             */
             jsonwire::provisionOperation(op) == jsonwire::ProvisionOperation::PROVISION_LIST) {
             xSemaphoreTake(stateLock, portMAX_DELAY);
             String reply = jsonReply(op, page);
@@ -1091,6 +1157,9 @@ namespace uroa {
             return reply;
         }
         if (jsonwire::provisionOperation(op) == jsonwire::ProvisionOperation::PROVISION_SCAN ||
+            /**
+             * @copydoc jsonwire::provisionOperation
+             */
             jsonwire::provisionOperation(op) == jsonwire::ProvisionOperation::PROVISION_CONFIGURE ||
             jsonwire::provisionOperation(op) == jsonwire::ProvisionOperation::PROVISION_FORGET) {
             ConfigRequest request{};

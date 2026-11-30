@@ -1,13 +1,24 @@
 # UroaProtocolCore
 
-uroaのdiagram/ts/protocolと左右対称なProtocolの**宣言だけ**を置く。
+uroaのdiagram/ts/protocolと左右対称なProtocolを実装する。
 
 - [uroa_protocol.h](include/uroa_protocol.h)：要求・結果・通知・段階転送・値のencode／decode、channel情報、優先STOP識別。
 - [protocol_types.h](include/protocol_types.h)：共通Code、byte列、メソッド参照、出力領域、経路情報。
-- [uroa_protocol.cpp](src/uroa_protocol.cpp)：includeのみ。関数本体はない。
+- [uroa_protocol.cpp](src/uroa_protocol.cpp)：12個の公開メソッドを生成codecへ接続する。
+- [protocol_messages.generated.h](include/protocol_messages.generated.h)：型付きメッセージと固定領域。
+- [protocol_constants.generated.h](include/protocol_constants.generated.h)：番号と共通上限。
+- [protocol_codec.generated.h](include/protocol_codec.generated.h)・[実装](src/protocol_codec.generated.cpp)：両方向の変換とchannel情報。
+- [protocol_codec_support.h](include/protocol_codec_support.h)・[実装](src/protocol_codec_support.cpp)：領域・UTF-8検査とlittle endianの共有処理。
 
-型付きProtocolRequest／Result／Notification／Transfer／Valueの本体は今後.protoから生成する。現時点ではC++の前方宣言と、TypeScriptの未作成生成モジュールへの型参照に留める。通信データのフィールド・バイト位置は手で重複定義しない。
+生成元は[protocol.proto](../../../uroa/diagram/rpc/protocol.proto)と参照先、生成器は[protocol-generator.mjs](../../../uroa/diagram/rpc/protocol-generator.mjs)。APIと領域の使い方は[uroa_protocol.hのコメント](include/uroa_protocol.h)を参照する。通信形式を手書きで重複定義しない。
 
-旧protocolの8ファイルは[protocol-legacy](../protocol-legacy/README.md)に内容を変えず保存した。現行アプリと旧生成器は退避先を参照する。新しいライブラリーはまだアプリへ接続していない。
+uroaで次を実行する。
 
-Protocolは接続・認証・待ち列・期限を持たず、入力境界の形式検査と変換を担当する。Codeと公開型は実装時に共通生成へ接続する。現在の依存はC++標準ヘッダーだけで、処理・通信・ビルドの確認は行っていない。
+```powershell
+node diagram/rpc/generate.mjs --esp32
+node diagram/rpc/generate.mjs --check --esp32
+```
+
+旧protocolの8ファイルは[protocol-legacy](../protocol-legacy/README.md)に内容を変えず保存した。現行アプリと生成器は新しいlib/protocolを参照し、退避先は保存専用とする。
+
+依存はC++標準ヘッダーだけ。Protocol単体の検証記録は[uroaのビルド記録](../../../uroa/docs/build-and-test.md)を参照する。transport・Rpc・servicesへ接続済み。BLE／Wi-Fi・実機の動作確認はビルドと分けて記録する。

@@ -1,16 +1,12 @@
 /**
- * @file bytecode_debugger.cpp
- * @brief BLE／Wi-Fiデバッグの段階受信、opcode bit7の設定と停止時の値転送。
- * @details バイト単位の共通仕様はuroa/diagram/ts/ble-wifi/debug-protocol.tsを参照する。
- * lib/bleとlib/wifiはコピーだけ、main.cppはloop()の順序、bytecode_vm.cppは停止と値の直列化を担当する。
- * 行からPCへの変換はdiagramの生成器が担当する。
- * 要求・結果・Eventと転送の接続表はwire.protoから生成し、wire_upload.cppへ蓄積を委譲する。
- * Debug serviceが要求の形式検査・操作別の振分けを生成する。要求番号とコード世代、PC・停止IDは所有者が確認する。
- * Snapshotのチャンク上限は生成定義を使う。選択Dataを先に公開し、その位置・長さをResultへ返す。
- * Control/Result version=2、Event version=3。追加CRCと自動再送・直前要求コピーは持たない。
+ * @file debug_service.cpp
+ * @brief VM状態・命令停止点・不変Snapshotを機能として管理する。
+ * @details 固定要求は生成したDebugServer、分割受信・応答待ちと配送はRpcが担当する。
+ * 本ファイルは命令境界・コード世代・停止IDを検査し、Dataを選択してからACKを公開する。
  */
 #include <uroa_wire.generated.h>
-#include "bytecode_debugger.h"
+#include <Arduino.h>
+#include "debug_service.h"
 #include "bytecode_format.h"
 #include <algorithm>
 #include <cstring>
@@ -28,44 +24,8 @@ namespace {
  * @param vm VM。
  * @param transport 通信共通窓口。
  */
-BytecodeDebugger::BytecodeDebugger(BytecodeReceiver &receiver, BytecodeVM &vm, ControlTransport &transport)
-    : receiver_(receiver), vm_(vm), transport_(transport) {
-}
-
-/**
- * @brief setup()で4件の固定コピー領域を確保する。
- */
-void BytecodeDebugger::begin() {
-    requests_ = xQueueCreate(4, sizeof(Request));
-}
-
-/**
- * @brief 通信タスクからコピーする。
- * @param data 入力。
- * @param length 長さ。
- * @param session 受信元と接続世代。
- */
-void BytecodeDebugger::enqueue(const uint8_t *data, size_t length, ControlSession session) {
-    if (!requests_ || !data || length < uroa::wire::DebugHeaderLayout::ByteLength ||
-        length > uroa::wire::DebugHeaderLayout::ByteLength + uroa::wire::DebugFrameLimits::Payload) {
-        overflow_.store(true);
-        return;
-    }
-    Request request;
-    request.session = session;
-    request.length = uint8_t(length);
-    std::memcpy(request.bytes, data, length);
-    if (xQueueSend(requests_, &request, 0) != pdTRUE) {
-        overflow_.store(true);
-    }
-}
-
-/**
- * @brief 段階受信だけを破棄する。
- */
-void BytecodeDebugger::cancelTransfer() {
-    upload_.cancel();
-    pointsTransfer_ = false;
+DebugService::DebugService(ProgramService &receiver, BytecodeVM &vm, ControlTransport &transport, uroa::Rpc &rpc)
+    : receiver_(receiver), vm_(vm), rpc_(rpc), transport_(transport) {
 }
 
 /**
@@ -73,19 +33,19 @@ void BytecodeDebugger::cancelTransfer() {
  * @param length 命令長。
  * @return 命令列。
  */
-uint8_t *BytecodeDebugger::code(uint32_t &length) {
+uint8_t *DebugService::code(uint32_t &length) {
     BytecodeFormat::Image view;
-    if (!BytecodeFormat::parseImage(receiver_.program.get(), receiver_.programLength, view)) {
+    if (!BytecodeFormat::parseImage(receiver_.image, receiver_.programLength, view)) {
         return nullptr;
     }
     length = view.codeLength;
-    return receiver_.program.get() + (view.code - receiver_.program.get());
+    return receiver_.image + (view.code - receiver_.image);
 }
 
 /**
  * @brief 同じイメージの命令先頭だけを元へ戻す。
  */
-void BytecodeDebugger::clearFlags() {
+void DebugService::clearFlags() {
     if (revision_ != receiver_.programRevision) {
         return;
     }
@@ -105,7 +65,7 @@ void BytecodeDebugger::clearFlags() {
 /**
  * @brief Snapshotの寿命を終了させる。Stop後は古いデータを返さない。
  */
-void BytecodeDebugger::invalidateSnapshot() {
+void DebugService::invalidateSnapshot() {
     snapshot_.reset();
     snapshotLength_ = 0;
     snapshotAttempted_ = false;
@@ -118,39 +78,17 @@ void BytecodeDebugger::invalidateSnapshot() {
  * @param session 受信元と接続世代。
  * @details 切断・Wi-Fi切替では命令フラグとステップ用停止点を失効させる。
  */
-void BytecodeDebugger::process(bool enabled, ControlSession session) {
-    const bool changedSession = session.source != session_.source || session.generation != session_.generation;
-    if (enabled != enabled_ || changedSession || revision_ != receiver_.programRevision) {
+void DebugService::process(bool enabled, ControlSession session) {
+    const bool changed =
+        enabled != enabled_ || session.source != session_.source || session.generation != session_.generation;
+    if (changed || revision_ != receiver_.programRevision) {
         clearFlags();
         vm_.clearDebugPoints();
-        cancelTransfer();
         invalidateSnapshot();
-        if (changedSession) {
-            requestId_ = 0;
-        }
         enabled_ = enabled;
         session_ = session;
         revision_ = receiver_.programRevision;
         std::memset(event_, 0, sizeof event_);
-        if (changedSession) {
-            operation_ = None;
-            reply(Ok);
-        }
-    }
-    if (overflow_.exchange(false)) {
-        cancelTransfer();
-        reply(Busy);
-    }
-    if (upload_.expired(uroa::wire::BreakpointsUpload)) {
-        cancelTransfer();
-        reply(Timeout);
-    }
-    Request request;
-    for (size_t index = 0; requests_ && index < 4 && xQueueReceive(requests_, &request, 0) == pdTRUE; ++index) {
-        if (enabled_ && request.session.source == session_.source &&
-            request.session.generation == session_.generation) {
-            uroa::wire::DebugServer::dispatch(request.bytes, request.length, *this);
-        }
     }
 }
 
@@ -161,10 +99,13 @@ void BytecodeDebugger::process(bool enabled, ControlSession session) {
  * 対象コードはprogramRevisionで識別する。変更するのは検証済み命令先頭のbit7だけで、
  * プログラム世代は変えない。ステップ用の転送ではVMの独立した停止点表へ設定する。
  */
-bool BytecodeDebugger::applyBreakpoints() {
-    const uint32_t count = upload_.total / uroa::wire::PcLayout::ByteLength;
+bool DebugService::applyPcs(uroa::RpcByteView body, bool points) {
+    if (body.length % uroa::wire::PcLayout::ByteLength != 0) {
+        return false;
+    }
+    const uint32_t count = body.length / uroa::wire::PcLayout::ByteLength;
     // ESP32はlittle endian。new[]の領域はuint16_tにも整列し、生成codecのPC列をそのまま借用する。
-    const auto *pcs = reinterpret_cast<const uint16_t *>(upload_.bytes.get());
+    const auto *pcs = reinterpret_cast<const uint16_t *>(body.data);
     uint32_t length = 0;
     uint8_t *bytes = code(length);
     if (!bytes) {
@@ -185,7 +126,7 @@ bool BytecodeDebugger::applyBreakpoints() {
     if (selected != count || !transport_.isCurrent(session_)) {
         return false;
     }
-    if (pointsTransfer_) {
+    if (points) {
         return vm_.configureDebugPoints(pcs, count, bytes, length);
     }
     clearFlags();
@@ -199,7 +140,7 @@ bool BytecodeDebugger::applyBreakpoints() {
  * @brief 受信器が全件検証した行PCとステップPCを開始前に設定する。
  * @return 設定成功。
  */
-bool BytecodeDebugger::installDeployment() {
+bool DebugService::installDeployment() {
     uint32_t length = 0;
     uint8_t *bytes = code(length);
     if (!bytes || !transport_.isCurrent(session_) ||
@@ -220,30 +161,28 @@ bool BytecodeDebugger::installDeployment() {
  * @param value 操作別値。
  * @param extra 操作別値。
  */
-void BytecodeDebugger::reply(Code code, uint32_t value, uint32_t extra) {
+void DebugService::reply(Code code, uint32_t value, uint32_t extra) {
     const auto packet = uroa::wire::makeDebugResult(operation_, requestId_, static_cast<uint8_t>(code),
         static_cast<uint8_t>(vm_.state), receiver_.programRevision, value, extra);
     uint8_t result[uroa::wire::DebugResultLayout::ByteLength];
     uroa::wire::writeDebugResult(result, packet);
-    transport_.publishDebugResult(result, sizeof result, session_);
+    rpc_.publish(static_cast<uint16_t>(uroa::ProtocolChannelId::DebugResult), uroa::RpcByteView(result, sizeof result),
+        session_);
 }
 
 /**
- * @copydoc BytecodeDebugger::begin(const uroa::wire::DebugHeader &)
+ * @copydoc DebugService::begin
  */
-bool BytecodeDebugger::begin(const uroa::wire::DebugHeader &header) {
-    if (header.request == 0 || header.request <= requestId_) {
-        return false;
-    }
+bool DebugService::begin(const uroa::wire::DebugHeader &header) {
     requestId_ = header.request;
     operation_ = header.op;
     return true;
 }
 
 /**
- * @copydoc BytecodeDebugger::currentProgram
+ * @copydoc DebugService::currentProgram
  */
-bool BytecodeDebugger::currentProgram(uint32_t revision) {
+bool DebugService::currentProgram(uint32_t revision) {
     if (!receiver_.program || revision != receiver_.programRevision) {
         reply(Stale);
         return false;
@@ -252,24 +191,23 @@ bool BytecodeDebugger::currentProgram(uint32_t revision) {
 }
 
 /**
- * @copydoc BytecodeDebugger::query
+ * @copydoc DebugService::query
  */
-void BytecodeDebugger::query() {
+void DebugService::query() {
     reply(Ok, 0, receiver_.programLength);
 }
 
 /**
- * @copydoc BytecodeDebugger::clear
+ * @copydoc DebugService::clear
  */
-void BytecodeDebugger::clear() {
-    cancelTransfer();
+void DebugService::clear() {
     reply(Ok);
 }
 
 /**
- * @copydoc BytecodeDebugger::chunk
+ * @copydoc DebugService::chunk
  */
-void BytecodeDebugger::chunk(uint32_t stopId, uint32_t offset) {
+void DebugService::chunk(uint32_t stopId, uint32_t offset) {
     if (vm_.state != BytecodeVM::State::Paused || !snapshot_ || stopId != stopId_) {
         reply(Stale);
     }
@@ -279,16 +217,17 @@ void BytecodeDebugger::chunk(uint32_t stopId, uint32_t offset) {
     else {
         const uint32_t size =
             std::min<uint32_t>(snapshotLength_ - offset, uroa::wire::SnapshotTransferLimits::ChunkBytes);
-        transport_.publishDebugData(snapshot_.get() + offset, size, session_);
+        rpc_.publish(static_cast<uint16_t>(uroa::ProtocolChannelId::DebugData),
+            uroa::RpcByteView(snapshot_.get() + offset, size), session_);
         reply(Ok, offset, size);
     }
 }
 
 /**
- * @copydoc BytecodeDebugger::execute
+ * @copydoc DebugService::execute
  */
-void BytecodeDebugger::execute(uint8_t action, uint32_t stopId) {
-    if (upload_.receiving || vm_.state != BytecodeVM::State::Paused || !snapshot_ || stopId != stopId_) {
+void DebugService::execute(uint8_t action, uint32_t stopId) {
+    if (vm_.state != BytecodeVM::State::Paused || !snapshot_ || stopId != stopId_) {
         reply(Stale);
         return;
     }
@@ -303,45 +242,12 @@ void BytecodeDebugger::execute(uint8_t action, uint32_t stopId) {
 }
 
 /**
- * @copydoc BytecodeDebugger::upload
- */
-void BytecodeDebugger::upload(const uroa::wire::UploadLayout &layout, const uint8_t *data, size_t length) {
-    if (vm_.state == BytecodeVM::State::Running) {
-        reply(Busy);
-        return;
-    }
-    const bool points = layout.begin == uroa::wire::PointsUpload.begin;
-    if (operation_ != layout.begin && pointsTransfer_ != points) {
-        reply(Order);
-        return;
-    }
-    const size_t maximum =
-        (points ? uroa::wire::ProgramBundleLimits::Points : uroa::wire::ProgramBundleLimits::Breakpoints) *
-        uroa::wire::PcLayout::ByteLength;
-    const Code result = static_cast<Code>(upload_.accept(layout, operation_, data, length, maximum));
-    if (result != Ok) {
-        reply(result);
-        return;
-    }
-    pointsTransfer_ = points;
-    if (upload_.sealed) {
-        const uint32_t accepted = upload_.total / uroa::wire::PcLayout::ByteLength;
-        const bool applied = applyBreakpoints();
-        cancelTransfer();
-        reply(applied ? Ok : Invalid, applied ? accepted : 0);
-    }
-    else {
-        reply(Ok, operation_ == layout.begin ? 0 : upload_.received / uroa::wire::PcLayout::ByteLength);
-    }
-}
-
-/**
  * @brief 状態変化とRunningの進捗を通知する。Event v3の契約はWebのdebug-protocol.ts先頭を参照する。
  * @details
  * PausedはVMだけを止め、既存の出力・補間は維持する。既存Stop・切断・通信期限の停止は優先する。
  * 停止値は一度だけコピーして保持し、再開時はinvalidateSnapshot()で失効させる。
  */
-void BytecodeDebugger::publishState() {
+void DebugService::publishState() {
     if (!enabled_) {
         return;
     }
@@ -393,6 +299,15 @@ void BytecodeDebugger::publishState() {
     if (std::memcmp(event_, event, sizeof event_) != 0) {
         std::memcpy(event_, event, sizeof event_);
         lastProgressMs_ = now;
-        transport_.publishDebugEvent(event_, sizeof event_, session_);
+        rpc_.publish(static_cast<uint16_t>(uroa::ProtocolChannelId::DebugEvent),
+            uroa::RpcByteView(event_, sizeof event_), session_);
     }
+}
+
+/**
+ * @copydoc DebugService::accept
+ */
+void DebugService::accept(const uroa::RpcContext &request, uroa::RpcByteView bytes) {
+    session_ = ControlSession(request.source, request.generation);
+    uroa::wire::DebugServer::dispatch(bytes.data, bytes.length, *this);
 }

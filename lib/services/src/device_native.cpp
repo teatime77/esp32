@@ -6,26 +6,10 @@
  * 三角関数はdevice_api.generated.cppから標準関数へ直接接続する。本ファイルには実装しない。
  */
 #include "device_native.h"
-#include "config.h"
 #include <Arduino.h>
 #include <algorithm>
 #include <cmath>
 #include <esp_timer.h>
-
-namespace {
-    /**
-     * @brief 教材の表示設定を共有ライブラリーへ渡す。
-     * @return config.hの画面と100kHzの共有バス設定。
-     */
-    uroa::Ssd1306Display::Config displayConfig() {
-        uroa::Ssd1306Display::Config config;
-        config.width = DISPLAY_WIDTH;
-        config.height = DISPLAY_HEIGHT;
-        config.address = DISPLAY_ADDRESS;
-        config.i2cClockHz = 100000;
-        return config;
-    }
-}
 
 /**
  * @brief loop()が共有する機器を借用する。
@@ -34,8 +18,9 @@ namespace {
  * @param imu IMU。
  * @param distance 距離の受渡し。
  */
-DeviceNative::DeviceNative(TwoWire &wire, uroa::Pca9685Servos &servos, uroa::Mpu6050 &imu, DistanceCallbacks distance)
-    : servos_(servos), imu_(imu), distance_(distance), display_(wire, displayConfig()) {
+DeviceNative::DeviceNative(TwoWire &wire, uroa::Pca9685Servos &servos, uroa::Mpu6050 &imu, DistanceCallbacks distance,
+    const uroa::Ssd1306Display::Config &display)
+    : servos_(servos), imu_(imu), distance_(distance), display_(wire, display) {
 }
 
 /**
@@ -187,7 +172,8 @@ DeviceNative::Error DeviceNative::Servo_set_angle(uint32_t receiver, float angle
     if (!object || object->mode != 0 || !object->ownsOutput || !std::isfinite(angle)) {
         return Error::Operand;
     }
-    return servos_.moveAngle(object->channel, angle, 0) == uroa::Pca9685Servos::Result::Ok ? Error::None : Error::NativeFailure;
+    return servos_.moveAngle(object->channel, angle, 0) == uroa::Pca9685Servos::Result::Ok ? Error::None
+                                                                                           : Error::NativeFailure;
 }
 
 /**
@@ -201,7 +187,8 @@ DeviceNative::Error DeviceNative::Servo_set_speed(uint32_t receiver, float speed
     if (!object || object->mode != 1 || !object->ownsOutput || !std::isfinite(speed)) {
         return Error::Operand;
     }
-    return servos_.setSpeed(object->channel, speed) == uroa::Pca9685Servos::Result::Ok ? Error::None : Error::NativeFailure;
+    return servos_.setSpeed(object->channel, speed) == uroa::Pca9685Servos::Result::Ok ? Error::None
+                                                                                       : Error::NativeFailure;
 }
 
 /**

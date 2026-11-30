@@ -5,6 +5,7 @@
  */
 #pragma once
 #include "rpc_types.h"
+#include "rpc_deadline.h"
 
 namespace uroa {
     /**
@@ -66,5 +67,9 @@ namespace uroa {
          * @brief 借用と送信状態を終了する。元の領域は解放しない。
          */
         void cancel();
+
+        private:
+        RpcByteView bytes_; ///< 終了まで借用する本体。
+        RpcDeadline deadline_; ///< 転送無進捗だけを計測する。
     };
 }

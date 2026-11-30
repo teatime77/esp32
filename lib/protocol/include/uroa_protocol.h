@@ -1,13 +1,19 @@
 /**
  * @file uroa_protocol.h
- * @brief 両端で同じ公開APIを持つ、状態を持たない通信データ変換を宣言する。
- * @details protocol_types.hはCode・byte列・生成messageの前方宣言を持つ。
- * 具体的な型付きmessageとcodecは今後.protoから生成する。旧実装はlib/protocol-legacyへ保存した。
+ * @brief 両端で同じ公開APIを持つ、状態を持たない通信データ変換。
+ * @details protocol_types.hはCodeとbyte列、protocol_messages.generated.hは型付きmessageを持つ。
+ * codecとchannelもuroa/diagram/rpc/protocol.protoと参照先から生成する。旧実装はlib/protocol-legacy。
  * 既存形式に共通の新しいヘッダーや動的フィールド探索を追加しない。
- * 接続・認証・待ち列・期限・VM操作は行わない。処理本体は未実装。
+ * 接続・認証・待ち列・期限・VM操作は行わない。通信と機能側の移行は別工程。
+ * 復号は固定値・列挙・長さ・UTF-8・有限float・全レコードを確認してから出力を更新する。
+ * encodeは最終領域へ書く。容量不足はBusy。失敗時は出力を変更しない。
+ * messageのkindがdataのunionメンバーを選び、bodyは借用する。dataは値初期化して渡す。
+ * 固定値・単一の操作番号・本体長・配列要素数はencodeで設定し、重複指定は使わない。
+ * Transferは共通positionが正本。既存ヘッダーのcount/index等への単位変換も生成する。
  */
 #pragma once
 #include "protocol_types.h"
+#include "protocol_messages.generated.h"
 
 namespace uroa {
     /**

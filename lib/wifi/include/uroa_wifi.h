@@ -3,7 +3,9 @@
  * @brief Wi-Fi設定、認証、HTTP/WebSocket制御と通信タスクを管理する。
  */
 #pragma once
-#include <uroa_wire.generated.h>
+#include <protocol_constants.generated.h>
+#include <array>
+#include <memory>
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <WebSocketsServer.h>
@@ -16,14 +18,14 @@ namespace uroa {
      * @brief 特定のBLE・カメラ実装に依存しないWi-Fi制御サーバー。稼働中は1基板に1個を保持する。
      * @details BLEや特定カメラの実装を知らない、uroa教材向けWi-Fi制御サーバー。WiFi/mDNSは基板共通資源。
      * 1基板で1個を使い、稼働中は破棄しない。begin()はsetup()で1回、
-     * tick()/publishStatus()/publishTelemetry()は制御ループで呼ぶ。
+     * tick()/publishChannel()は制御ループで呼ぶ。
      */
     class WifiNetwork {
         public:
         static constexpr size_t MaxPacketLength =
-            wire::TelemetryRecordsLimits::MaxBytes; ///< Statusと最大20個の6軸IMUレコードを収める上限。
+            ProtocolChannelLimits::EventMaximum; ///< Statusと最大20個の6軸IMUレコードを収める上限。
         static constexpr size_t DeviceInfoMaxLength =
-            wire::DeviceInfoRecordsLimits::MaxBytes; ///< BLEと共通の機器一覧の生バイト数上限。
+            ProtocolChannelLimits::DeviceInfo; ///< BLEと共通の機器一覧の生バイト数上限。
         std::atomic<bool> connected{
             false}; ///< Wi-Fi制御権の有効状態。ルーターへの接続状態ではない。アプリはload()で参照する。
         std::atomic<uint32_t> generation{0}; ///< 制御権の取得・解除で更新する世代番号。アプリはload()で参照する。
@@ -32,34 +34,40 @@ namespace uroa {
          * @brief 表示名、教材用接続キーとNVS名前空間。
          */
         struct Config {
-            String name;
-            String connectionKey;
-            String nvsNamespace = "uroa-net";
+            String name; ///< 教材の表示名。
+            String connectionKey; ///< 教材から受け取る認証キー。
+            String nvsNamespace = "uroa-net"; ///< 保存先の名前空間。
         };
 
         /**
          * @brief 指令・接続通知、BLEの切り替えと省略可能なカメラ処理。
          */
         struct Callbacks {
-            std::function<void(const uint8_t *, size_t, uint32_t)> command;
-            /** @brief 認証済み機器一覧を通信タスクから渡す。受け手は呼出中に内容・世代をキューへコピーする。 */
-            std::function<void(const uint8_t *, size_t, uint32_t)> deviceInfo;
-            /** @brief 最大1024バイトの転送フレームを渡す。受け手は専用受信領域の確保・コピーを行い、全体検証はloop()で行う。 */
-            std::function<void(const uint8_t *, size_t, uint32_t)> bytecode;
-            /** @brief デバッグ要求を世代とともにコピーする配送先。VMへ通信タスクから触れない。 */
-            std::function<void(const uint8_t *, size_t, uint32_t)> debug;
-            std::function<void(bool, uint32_t)> session;
-            std::function<void()> startBLE;
-            std::function<void()> stopBLE;
-            std::function<void()> cameraBegin;
-            std::function<bool()> cameraAvailable;
-            std::function<void(httpd_req_t *)> cameraServe;
+            std::function<void(bool, uint32_t)> session; ///< 操作権の変更。機器停止は制御ループへ予約する。
+            std::function<void()> startBLE; ///< BLE広告を再開する。
+            std::function<void()> stopBLE; ///< Wi-Fi操作権への切替でBLEを止める。
+            std::function<void()> cameraBegin; ///< 対応基板でカメラを開始する。
+            std::function<bool()> cameraAvailable; ///< カメラの準備状態を読む。
+            std::function<void(httpd_req_t *)> cameraServe; ///< 認証済み画像要求を処理する。
         };
 
         /**
          * @brief 通信開始前のネットワークオブジェクトを構築する。
          */
         WifiNetwork();
+        /**
+         * @brief 認証済みフレームを共通transportへ渡す。稼働前に束縛する。
+         */
+        std::function<void(uint16_t, const uint8_t *, size_t, uint32_t)> receiveFrame;
+        /**
+         * @brief 生成channelでRead値またはイベントを公開する。
+         * @param channel 窓口番号。
+         * @param data 借用入力。
+         * @param length バイト数。
+         * @param sessionGeneration 宛先世代。
+         * @return 公開可能ならtrue。
+         */
+        bool publishChannel(uint16_t channel, const uint8_t *data, size_t length, uint32_t sessionGeneration);
         /**
          * @brief コピーによる状態の複製を禁止する。
          */
@@ -76,7 +84,7 @@ namespace uroa {
         void begin(const Config &config, const Callbacks &callbacks);
         /**
          * @brief 認証済み窓口からの設定JSONを検査し、変更要求を専用タスクへ渡す。
-         * @details 必須コールバック: command/session/startBLE/stopBLE。カメラは省略できる。 configure()はBLE等の認証済み窓口だけから呼ぶ。Wi-Fiには公開しない。
+         * @details 必須コールバック: session/startBLE/stopBLE。カメラは省略できる。configure()は認証済み設定を共通Rpcから受け取る。Wi-Fiの一般HTTPには公開しない。
          * BLEホストタスクでのJSON作業領域と確保失敗の扱いはuroa_wifi.cppのconfigure()/jsonReply()を参照する。
          * @param input 認証済み窓口で受信した設定JSON。
          * @return 接続情報、受付結果またはエラーのJSON。
@@ -96,36 +104,16 @@ namespace uroa {
          * @brief 制御ループ側で接続世代の確認とBLEの停止・再開を進める。
          */
         void tick();
-        /**
-         * @brief StatusをACKキューへ保持する。飽和時は制御を解除する。
-         * @param data 入力または出力のバイト配列。
-         * @param length データ長（バイト）。
-         */
-        void publishStatus(const uint8_t *data, size_t length);
-        /**
-         * @brief TelemetryをHTTP用の最新1件とWebSocket通知へ渡す。
-         * @param data 組立て済みセンサー通知。
-         * @param length データ長（バイト）。
-         * @details パケット長によるStatus判定は行わない。呼出元が通知先を選ぶ。
-         */
-        void publishTelemetry(const uint8_t *data, size_t length);
-        /** @brief プログラムResultをRead専用窓口へコピーする。@param data 内容。@param length 20。@param sessionGeneration 宛先世代。 */
-        void publishBytecodeResult(const uint8_t *data, size_t length, uint32_t sessionGeneration);
-        /** @brief デバッグACKを独立したRead値へコピーする。@param data 内容。@param length 20。@param sessionGeneration 宛先世代。 */
-        void publishDebugResult(const uint8_t *data, size_t length, uint32_t sessionGeneration);
-        /** @brief VM停止状態を独立したRead値へコピーする。@param data 内容。@param length 20。@param sessionGeneration 宛先世代。 */
-        void publishDebugEvent(const uint8_t *data, size_t length, uint32_t sessionGeneration);
-        /** @brief 選択済み停止データをRead値へコピーする。@param data 内容。@param length 1〜20。@param sessionGeneration 宛先世代。 */
-        void publishDebugData(const uint8_t *data, size_t length, uint32_t sessionGeneration);
-
         private:
         /**
          * @brief 通知先に従い内容をコピーする共通実装。制御ループから呼ぶ。
          * @param data 通知全体。
          * @param length 通知長。
          * @param telemetry センサー通知ならtrue、Statusならfalse。
+         * @param sessionGeneration 宛先の世代。
+         * @return 現接続へ受け付けたらtrue。
          */
-        void publish(const uint8_t *data, size_t length, bool telemetry);
+        bool publish(const uint8_t *data, size_t length, bool telemetry, uint32_t sessionGeneration);
         /**
          * @brief 応答送信が終わるまでOrigin文字列を保持するCORSヘッダー設定。
          */
@@ -140,7 +128,7 @@ namespace uroa {
             Handler handler;
         };
 
-        RouteBinding routes_[28]{};
+        RouteBinding routes_[48]{};
         size_t routeCount_ = 0;
         Config config_;
         Callbacks callbacks_;
@@ -199,26 +187,27 @@ namespace uroa {
         bool haveIMU = false;
         String controlOrigin;
 
-        /** @brief センサー通知から独立した、現接続の結果・停止情報のRead値。stateLockで同期する。 */
+        /**
+         * @brief センサー通知から独立した、現接続の結果・停止情報のRead値。stateLockで同期する。
+         */
         struct ControlValue {
-            uint8_t data[20]{};
-            uint8_t length = 0;
+            std::unique_ptr<uint8_t[]> data; ///< channel上限の領域。
+            size_t length = 0;
+            size_t capacity = 0; ///< channel上限。
             uint32_t generation = 0;
         };
 
-        ControlValue bytecodeResult_;
-        ControlValue debugResult_;
-        ControlValue debugEvent_;
-        ControlValue debugData_;
-        /** @brief 現世代だけのRead値をロック下で更新する。@param value 更新先。@param data 内容。@param length 長さ。@param sessionGeneration 世代。 */
-        void storeControlValue(ControlValue &value, const uint8_t *data, size_t length, uint32_t sessionGeneration);
-        /** @brief 認証済みRead要求へ現世代の値と要求番号を署名して返す。@param req 要求。@return HTTP応答処理の結果。 */
+        /**
+         * @brief 認証済みRead要求へ現世代の値と要求番号を署名して返す。@param req 要求。@return HTTP応答処理の結果。
+         */
         esp_err_t controlValueHTTP(httpd_req_t *req);
         /**
          * @brief 生成したRead資源の選択。状態ロック・世代検査は呼出元が行う。
          * @param path HTTPパス。
          * @return 選択した値。不明ならnullptr。
          */
+        std::array<ControlValue, ProtocolChannelLimits::Count> values_; ///< 生成した独立Read窓口。
+        bool initializeControlValues(uint32_t sessionGeneration);
         const ControlValue *generatedControlValue(const String &path) const;
         /**
          * @brief .protoから生成した制御HTTPとOPTIONSの窓口を登録する。
@@ -335,6 +324,14 @@ namespace uroa {
          * @return 現接続で形式が正しく、コールバックへ配送したらtrue。内容検証結果ではない。
          */
         bool dispatchControl(const String &path, const String &payload, uint32_t sessionGeneration);
+        /**
+         * @brief 生成された窓口から認証済みの生フレームを共通transportへ渡す。
+         * @param path 署名を検証したパス。
+         * @param payload 16進本文。
+         * @param sessionGeneration 認証済み世代。
+         * @return サイズ内で復号して配送できればtrue。
+         */
+        bool receiveChannel(const String &path, const String &payload, uint32_t sessionGeneration);
         /**
          * @brief 認証された要求へ制御権を付与し、接続世代を更新する。
          * @param nonce 制御権取得のchallenge。

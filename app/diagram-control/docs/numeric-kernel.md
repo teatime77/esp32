@@ -266,10 +266,10 @@ VM用Wasmは開発時にEmscriptenで事前ビルドする。利用時は指定�
 | [semantic.ts](../../../../uroa/diagram/ts/python/semantic.ts) | kernelとlaunchの束縛、配列モード、純粋性、対応範囲の診断 |
 | [kernel.ts](../../../../uroa/diagram/ts/python/kernel.ts) | 数値関数の署名・固定型・入出力・有限ループ・純粋ヘルパーの制約と解析結果の正本 |
 | [kernel-ir.ts](../../../../uroa/diagram/ts/python/kernel-ir.ts)・[kernel-c.ts](../../../../uroa/diagram/ts/python/kernel-c.ts) | 数値用中間表現、生成C、型列、マニフェスト、kernelSetHash |
-| [bytecode.ts](../../../../uroa/diagram/ts/python/bytecode.ts)・[bytecode_format.h](../include/bytecode_format.h)・[bytecode_format.cpp](../src/bytecode_format.cpp) | version 8とCALL_KERNEL、ヘッダー長、命令長の正本 |
-| [bytecode_receiver.cpp](../src/bytecode_receiver.cpp)・[bytecode_debugger.cpp](../src/bytecode_debugger.cpp)・Web側の転送とデバッグ処理 | 新形式の構造検証、命令境界、ヘッダー位置、停止点の扱い |
-| [bytecode_vm.h](../include/bytecode_vm.h)・[bytecode_vm.cpp](../src/bytecode_vm.cpp)と新しいカーネル接続処理 | 専用登録表、引数展開、有限性検査をしない同期実行、GC借用 |
-| [numpy_native.cpp](../src/numpy_native.cpp)・VMの配列仕様コメント | カーネル書込み後の非有限値と、形状・配置の不変条件の区別 |
+| [bytecode.ts](../../../../uroa/diagram/ts/python/bytecode.ts)・[bytecode_format.h](../../../lib/vm/include/bytecode_format.h)・[bytecode_format.cpp](../../../lib/vm/src/bytecode_format.cpp) | version 8とCALL_KERNEL、ヘッダー長、命令長の正本 |
+| [bytecode_receiver.cpp](../../../lib/services/src/program_service.cpp)・[bytecode_debugger.cpp](../../../lib/services/src/debug_service.cpp)・Web側の転送とデバッグ処理 | 新形式の構造検証、命令境界、ヘッダー位置、停止点の扱い |
+| [bytecode_vm.h](../../../lib/vm/include/bytecode_vm.h)・[bytecode_vm.cpp](../../../lib/vm/src/bytecode_vm.cpp)と新しいカーネル接続処理 | 専用登録表、引数展開、有限性検査をしない同期実行、GC借用 |
+| [numpy_native.cpp](../../../lib/vm/src/numpy_native.cpp)・VMの配列仕様コメント | カーネル書込み後の非有限値と、形状・配置の不変条件の区別 |
 | [main.cpp](../src/main.cpp)・[platformio.ini](../platformio.ini)・各ホストのビルド処理 | 成果物登録、C専用の最適化条件、環境別の生成・ビルド・読込み |
 
 API・バイナリー・所有権・呼出し契約を実装した段階で、該当する中央定義と関数宣言・実装の日本語仕様コメントへ契約を反映する。設計書だけを実装済みプロトコルの唯一の仕様にしない。現在の機器API生成物をカーネルごとに手で編集せず、機器APIのABIとカーネル集合の識別を分離する。

@@ -124,6 +124,10 @@ namespace uroa {
                 {"/debug-result", "", 20, 20, ""},
                 {"/debug-event", "", 20, 20, ""},
                 {"/debug-data", "", 1, 20, ""},
+                {"/rpc-control", "rpc-control", 8, 1024, ""},
+                {"/rpc-result", "", 20, 20, ""},
+                {"/rpc-event", "", 20, 20, ""},
+                {"/rpc-data", "", 0, 1024, ""},
                 {"/events", "", 0, 0, ""},
                 {"/release", "", 0, 0, ""},
                 {"/capture", "", 0, 1048576, "image/jpeg"},
@@ -161,6 +165,18 @@ namespace uroa {
             if (path == "/debug-data") {
                 return Resource::DebugData;
             }
+            if (path == "/rpc-control") {
+                return Resource::RpcControl;
+            }
+            if (path == "/rpc-result") {
+                return Resource::RpcResult;
+            }
+            if (path == "/rpc-event") {
+                return Resource::RpcEvent;
+            }
+            if (path == "/rpc-data") {
+                return Resource::RpcData;
+            }
             if (path == "/events") {
                 return Resource::Events;
             }
@@ -181,91 +197,7 @@ namespace uroa {
      * @return 内容と現在世代が一致して配送できたらtrue。
      */
     bool WifiNetwork::dispatchControl(const String &path, const String &payload, uint32_t sessionGeneration) {
-        if (!connected.load() || sessionGeneration != generation.load()) {
-            return false;
-        }
-        const auto resource = jsonwire::resource(path);
-        const size_t length = payload.length() / 2;
-        switch (resource) {
-            case jsonwire::Resource::Command: {
-                if (payload.length() % 2 || length < 10 || length > 10) {
-                    return false;
-                }
-                uint8_t buffer[10];
-                uint8_t *data = buffer;
-                if (!unhex(payload, data, length)) {
-                    return false;
-                }
-                callbacks_.command(data, length, sessionGeneration);
-                return true;
-            }
-            case jsonwire::Resource::DeviceInfo: {
-                if (payload.length() % 2 || length < 0 || length > 20 || !callbacks_.deviceInfo) {
-                    return false;
-                }
-                std::unique_ptr<uint8_t[]> storage(new (std::nothrow) uint8_t[20]{});
-                if (!storage) {
-                    return false;
-                }
-                uint8_t *data = storage.get();
-                if (!unhex(payload, data, length)) {
-                    return false;
-                }
-                callbacks_.deviceInfo(data, length, sessionGeneration);
-                return true;
-            }
-            case jsonwire::Resource::Bytecode: {
-                if (payload.length() % 2 || length < 10 || length > 1024 || !callbacks_.bytecode) {
-                    return false;
-                }
-                std::unique_ptr<uint8_t[]> storage(new (std::nothrow) uint8_t[1024]{});
-                if (!storage) {
-                    return false;
-                }
-                uint8_t *data = storage.get();
-                if (!unhex(payload, data, length)) {
-                    return false;
-                }
-                callbacks_.bytecode(data, length, sessionGeneration);
-                return true;
-            }
-            case jsonwire::Resource::DebugControl: {
-                if (payload.length() % 2 || length < 8 || length > 20 || !callbacks_.debug) {
-                    return false;
-                }
-                std::unique_ptr<uint8_t[]> storage(new (std::nothrow) uint8_t[20]{});
-                if (!storage) {
-                    return false;
-                }
-                uint8_t *data = storage.get();
-                if (!unhex(payload, data, length)) {
-                    return false;
-                }
-                callbacks_.debug(data, length, sessionGeneration);
-                return true;
-            }
-            default:
-                return false;
-        }
-    }
-    /**
-     * @brief 定義済みの独立Read資源を選ぶ。
-     * @param path 署名検証に使ったパス。
-     * @return 資源がなければnullptr。内容・世代は呼出元がロック下で検査する。
-     */
-    const WifiNetwork::ControlValue *WifiNetwork::generatedControlValue(const String &path) const {
-        switch (jsonwire::resource(path)) {
-            case jsonwire::Resource::BytecodeResult:
-                return &bytecodeResult_;
-            case jsonwire::Resource::DebugResult:
-                return &debugResult_;
-            case jsonwire::Resource::DebugEvent:
-                return &debugEvent_;
-            case jsonwire::Resource::DebugData:
-                return &debugData_;
-            default:
-                return nullptr;
-        }
+        return receiveChannel(path, payload, sessionGeneration);
     }
     /**
      * @brief 定義から既存のHTTP窓口とOPTIONSを登録する。
@@ -291,6 +223,14 @@ namespace uroa {
         registerRoute(httpServer, jsonwire::route(jsonwire::Resource::DebugEvent).path, HTTP_OPTIONS, &WifiNetwork::options);
         registerRoute(httpServer, jsonwire::route(jsonwire::Resource::DebugData).path, HTTP_GET, &WifiNetwork::controlValueHTTP);
         registerRoute(httpServer, jsonwire::route(jsonwire::Resource::DebugData).path, HTTP_OPTIONS, &WifiNetwork::options);
+        registerRoute(httpServer, jsonwire::route(jsonwire::Resource::RpcControl).path, HTTP_POST, &WifiNetwork::controlHTTP);
+        registerRoute(httpServer, jsonwire::route(jsonwire::Resource::RpcControl).path, HTTP_OPTIONS, &WifiNetwork::options);
+        registerRoute(httpServer, jsonwire::route(jsonwire::Resource::RpcResult).path, HTTP_GET, &WifiNetwork::controlValueHTTP);
+        registerRoute(httpServer, jsonwire::route(jsonwire::Resource::RpcResult).path, HTTP_OPTIONS, &WifiNetwork::options);
+        registerRoute(httpServer, jsonwire::route(jsonwire::Resource::RpcEvent).path, HTTP_GET, &WifiNetwork::controlValueHTTP);
+        registerRoute(httpServer, jsonwire::route(jsonwire::Resource::RpcEvent).path, HTTP_OPTIONS, &WifiNetwork::options);
+        registerRoute(httpServer, jsonwire::route(jsonwire::Resource::RpcData).path, HTTP_GET, &WifiNetwork::controlValueHTTP);
+        registerRoute(httpServer, jsonwire::route(jsonwire::Resource::RpcData).path, HTTP_OPTIONS, &WifiNetwork::options);
         registerRoute(httpServer, jsonwire::route(jsonwire::Resource::Events).path, HTTP_GET, &WifiNetwork::eventsHTTP);
         registerRoute(httpServer, jsonwire::route(jsonwire::Resource::Events).path, HTTP_OPTIONS, &WifiNetwork::options);
         registerRoute(httpServer, jsonwire::route(jsonwire::Resource::Release).path, HTTP_POST, &WifiNetwork::releaseHTTP);

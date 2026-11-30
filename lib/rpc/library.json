@@ -5,5 +5,9 @@
   "license": "MIT",
   "build": {
     "srcDir": "src"
+  },
+  "dependencies": {
+    "UroaProtocolCore": "*",
+    "UroaTransport": "*"
   }
 }

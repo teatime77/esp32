@@ -1,7 +1,7 @@
 /**
  * @file uroa_display.h
  * @brief SSD1306の描画と分割転送を提供する。実装はuroa_display.cpp。
- * @details VMのハンドル・文字列・エラー変換はapp/diagram-control/src/device_native.cppが担当する。
+ * @details VMのハンドル・文字列・エラー変換はlib/services/src/device_native.cppが担当する。
  */
 #pragma once
 #include <Adafruit_SSD1306.h>

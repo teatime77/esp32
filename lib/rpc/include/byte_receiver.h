@@ -5,6 +5,7 @@
  */
 #pragma once
 #include "rpc_types.h"
+#include "rpc_deadline.h"
 
 namespace uroa {
     /**
@@ -39,6 +40,14 @@ namespace uroa {
          * @return 領域と長さの受付結果。省略時だけ必要な所有領域を確保する。
          */
         RpcCode begin(size_t total, size_t maximum, uint32_t now, uint8_t *storage = nullptr);
+        /**
+         * @brief 全長を送らない既存形式を上限付きで受ける。COMMITで実長を確定する。
+         * @param maximum 領域と本体の上限。
+         * @param now 現在時刻。
+         * @param storage 必要なら借用する領域。
+         * @return 受付結果。
+         */
+        RpcCode beginUnknown(size_t maximum, uint32_t now, uint8_t *storage = nullptr);
 
         /**
          * @brief 次の連続チャンクを最終領域へ一度コピーする。
@@ -73,5 +82,11 @@ namespace uroa {
          * @brief 受信と保持を終了する。借用固定領域の所有は変更しない。
          */
         void cancel();
+
+        private:
+        std::unique_ptr<uint8_t[]> owned_; ///< 固定領域を借用しない場合の所有領域。
+        uint8_t *storage_ = nullptr; ///< 最終受信先。公開dataは読み取り専用。
+        RpcDeadline deadline_; ///< 転送無進捗だけを計測する。
+        bool unknown_ = false; ///< COMMIT時に受信量を全長とする既存形式。
     };
 }

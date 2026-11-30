@@ -1,5 +1,7 @@
 # diagram-controlのBLE／Wi-Fi通信プロトコル
 
+この文書の旧形式の記載は過去の記録。現行の形式・実装範囲は[RPC仕様](../../../../uroa/docs/diagram/python/rpc-specification.md)と、リンク先のソースコメントを参照する。
+
 GATT service: `f3641400-00b0-4240-ba50-05ca45bf8abc`
 
 | Characteristic | UUID末尾前の識別子 | Properties | サイズ |
@@ -23,9 +25,9 @@ Bytecode（f3641407、Write）とBytecode Result（f3641408、Read）を使う�
 
 Wi-Fiのプログラム・デバッグ窓口と認証付きRead、両経路でのResult・Event・Dataの照合は[bytecode-transfer.ts](../../../../uroa/diagram/ts/ble-wifi/bytecode-transfer.ts)と[debug-protocol.ts](../../../../uroa/diagram/ts/ble-wifi/debug-protocol.ts)の共通仕様を正本とする。
 
-受信器とVMはバイナリversion=1・2・3に対応する。転送層が行う形式検証は[受信器の仕様コメント](../src/bytecode_receiver.cpp)、登録スタブ表とのABI・ネイティブID照合は[VM仕様](../src/bytecode_vm.cpp)、生成スタブと機器操作の接続は[device_api.generated.cpp](../src/device_api.generated.cpp)と[device_native.cpp](../src/device_native.cpp)を参照する。
+受信器とVMはバイナリversion=1・2・3に対応する。転送層が行う形式検証は[受信器の仕様コメント](../../../lib/services/src/program_service.cpp)、登録スタブ表とのABI・ネイティブID照合は[VM仕様](../../../lib/vm/src/bytecode_vm.cpp)、生成スタブと機器操作の接続は[device_api.generated.cpp](../../../lib/vm/src/device_api.generated.cpp)と[device_native.cpp](../../../lib/services/src/device_native.cpp)を参照する。
 
-受信後の明示的な開始・停止、保持コードの再実行とACKの範囲は[main.cppのrunBytecode・handleの仕様コメント](../src/main.cpp)、操作番号は[生成したCommandOpcode](../../../lib/protocol/include/uroa_rpc.generated.h)を参照する。VMの上限・エラーとシリアル出力は[VM仕様](../src/bytecode_vm.cpp)を参照する。VMの実行結果をBLEへ返す拡張パケットは追加しない。
+受信後の明示的な開始・停止、保持コードの再実行とACKの範囲は[main.cppのrunBytecode・handleの仕様コメント](../src/main.cpp)、操作番号は[生成したCommandOpcode](../../../lib/protocol/include/uroa_rpc.generated.h)を参照する。VMの上限・エラーとシリアル出力は[VM仕様](../../../lib/vm/src/bytecode_vm.cpp)を参照する。VMの実行結果をBLEへ返す拡張パケットは追加しない。
 
 ## DeviceInfo
 

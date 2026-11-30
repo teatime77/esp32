@@ -2,30 +2,13 @@
  * @file rpc_types.h
  * @brief 両端で同じRPCが使う要求状態と結果の公開型を宣言する。
  * @details Code・byte列・メソッド参照はprotocol_types.h、接続識別はtransport_types.hから使う。
- * 同じ型をRPC側へ重複定義しない。上限は実装時にuroa/diagram/rpcから共通生成する。
+ * 同じ型をRPC側へ重複定義しない。共通上限RpcLimitsもprotocolの生成物を使う。
  */
 #pragma once
 #include <protocol_types.h>
 #include <transport_types.h>
 
 namespace uroa {
-    /**
-     * @brief 生成元で一度だけ管理する完成形の共通値。
-     */
-    struct RpcLimits {
-        static constexpr uint32_t ResultTimeoutMs = 10000; ///< 結果待ちの共通期限。単位はms。
-        static constexpr uint32_t TransferIdleTimeoutMs = 5000; ///< 転送無進捗の共通期限。単位はms。
-        static constexpr size_t PendingCalls = 32; ///< ブラウザ共通APIの同時呼出し上限。
-        static constexpr size_t RemoteRequests = 8; ///< ESP32発の未完了要求上限。
-        static constexpr size_t RemoteBindings = 32; ///< Python公開bindingの上限。
-        static constexpr size_t Arguments = 32; ///< selfを除いた明示引数の上限。
-        static constexpr size_t StringBytes = 1024; ///< 1文字列のUTF-8バイト数上限。
-        static constexpr size_t RemoteBodyBytes = 8192; ///< Browserの引数本体または結果本体の上限。
-        static constexpr size_t CodeImageBytes = 131072; ///< コードイメージの上限。付随するPC等を含めない。
-        static constexpr size_t SnapshotBytes = 262144; ///< Snapshot全体のバイト数上限。
-        static constexpr uint32_t PollMs = 100; ///< ブラウザがESP32発要求を読む共通間隔。単位はms。
-    };
-
     /**
      * @brief 非同期の結果返送まで値として保持できる要求識別。
      * @details 受信時に全フィールドを設定する。接続オブジェクトへの借用参照を持たず、
@@ -37,6 +20,11 @@ namespace uroa {
         uint32_t run = 0; ///< 実行nonce。固定サービスでは0。
         uint32_t id = 0; ///< 実行内で再利用しない要求ID。
         uint16_t channel = 0; ///< 生成経路表のローカルchannel。
+        uint8_t operation = 0; ///< 既存ヘッダーの操作番号。追加の通信フィールドではない。
+        uint16_t transfer = 0; ///< 共通uint8列転送の種類。
+        uint32_t transferKey = 0; ///< 同じ転送を識別する既存値。
+        uint32_t revision = 0; ///< Debugのプログラム世代。
+        RpcMethod method; ///< 動的Remoteの呼出し先。固定フレームでは既定値。
     };
 
     /**
@@ -76,12 +64,23 @@ namespace uroa {
     };
 
     /**
+     * @brief 完成した本体の適用結果。wire配置と分割の進行はRpcに任せる。
+     */
+    struct RpcTransferOutcome {
+        RpcCode code = RpcCode::Ok; ///< 機能側の適用結果。
+        uint16_t deviceCode = 0; ///< 必要な場合の機器・VMの詳細コード。
+        uint32_t revision = 0; ///< 採用したプログラム世代。
+        uint8_t state = 0; ///< DebugのVM状態。
+        RpcOwnedBytes response; ///< JSON等の既存の可変長結果。使用する場合だけ所有を渡す。
+    };
+
+    /**
      * @brief 制御ループから呼ぶ通知先。C++のcontextはTypeScriptのクロージャーに相当する。
      */
     struct RpcListener {
         void *context = nullptr; ///< 通知先の所有者。unsubscribeまで保持する。
         /**
-         * @brief 現接続の検証済み通知を受ける。
+         * @brief 現接続・窓口を確認した通知を受ける。本体の全件復号は生成したサービス入口で一度だけ行う。
          * @param context 通知先の所有者。
          * @param request 値コピーできる通知識別。
          * @param bytes 呼出し中だけ借用する通知本体。保存する場合は必要な分だけコピーする。

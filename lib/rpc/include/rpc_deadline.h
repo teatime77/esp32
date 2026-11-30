@@ -5,6 +5,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include <protocol_constants.generated.h>
 
 namespace uroa {
     /**
@@ -49,5 +50,15 @@ namespace uroa {
          * @brief 計測を終了する。確定済み要求を再開しない。
          */
         void cancel();
+
+        private:
+        enum class Mode : uint8_t {
+            None,
+            Result,
+            Transfer
+        }; ///< 計測中の共通期限。
+        Mode mode_ = Mode::None; ///< 未計測で開始する。
+        uint32_t started_ = 0; ///< 最後の開始・進捗時刻。
+        size_t received_ = 0; ///< 最後に確定した連続バイト数。
     };
 }

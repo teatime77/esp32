@@ -1,10 +1,9 @@
 /**
  * @file config.h
- * @brief diagram-controlのピン、サーボ範囲、通信UUIDと教材用の公開設定。
- * @details UUIDと教材用共通値はuroaのdiagramに合わせる。実際のWi-Fi認証情報は書かない。
+ * @brief diagram-controlのピン、サーボ範囲と教材用の公開設定。
+ * @details 通信のUUIDは生成したProtocolへ任せる。教材用共通値はuroaのdiagramに合わせる。実際のWi-Fi認証情報は書かない。
  */
 #pragma once
-#include <uroa_wire.generated.h>
 #include <stdint.h>
 
 #if defined(UROA_BOARD_SUPERMINI_ESP32S3)
@@ -36,7 +35,7 @@ constexpr float SERVO_FREQUENCY = 50.0f; ///< PCA9685へ設定するサーボPWM
 /**
  * @brief diagram-controlの角度サーボは全CH共通で0〜180度を受け付ける。
  * @details
- * 角度の単位は0.01度。main.cppのservoConfig()が共有ライブラリーの既定範囲を上書きし、
+ * 角度の単位は0.01度。main.cppからDiagramConfigで共有ライブラリーの範囲を指定し、
  * lib/servoの範囲検査をPythonのdevice_native.cppとBLE/Wi-Fi指令の両方へ適用する。
  * Web側のdevice-connection.tsとhardware/servo.tsも同じ受付範囲を使う。
  * 90度での明示的な有効化を維持し、範囲外の角度は拒否する。
@@ -52,19 +51,6 @@ constexpr uint16_t MAX_ANGLE = 18000; ///< 全CH共通の角度指令の最大�
 constexpr uint16_t MIN_PULSE_US = 500; ///< 0度指令に対応するパルス幅（µs）。
 constexpr uint16_t MAX_PULSE_US = 2500; ///< 180度指令に対応するパルス幅（µs）。
 constexpr uint32_t HEARTBEAT_TIMEOUT_MS = 5000; ///< 有効な指令が途絶えたとき、loop()が出力と通知を停止する期限（ms）。
-constexpr const char *SERVICE_UUID = uroa::wire::GattUuidValues::service; ///< diagram-controlのBLE制御サービスのUUID。
-constexpr const char *COMMAND_UUID = uroa::wire::GattUuidValues::command; ///< 通常指令を受け付けるGATT特性のUUID。
-constexpr const char *TELEMETRY_UUID = uroa::wire::GattUuidValues::telemetry; ///< センサー通知を送るGATT特性のUUID。
-constexpr const char *STATUS_UUID = uroa::wire::GattUuidValues::status; ///< 通常指令の受付結果をRead/Notifyで公開する特性のUUID。
-constexpr const char *CONFIG_UUID = uroa::wire::GattUuidValues::wifiConfig; ///< Wi-Fi設定要求を受け付けるGATT特性のUUID。
-constexpr const char *RESULT_UUID = uroa::wire::GattUuidValues::wifiResult; ///< Wi-Fi設定の処理結果を公開するGATT特性のUUID。
-constexpr const char *DEVICE_INFO_UUID = uroa::wire::GattUuidValues::deviceInfo; ///< 機器情報の書込窓口。
-constexpr const char *BYTECODE_UUID = uroa::wire::GattUuidValues::bytecode; ///< バイトコードの分割受信窓口。
-constexpr const char *BYTECODE_RESULT_UUID = uroa::wire::GattUuidValues::bytecodeResult; ///< バイトコード受付結果のRead窓口。
-constexpr const char *DEBUG_CONTROL_UUID = uroa::wire::GattUuidValues::debugControl; ///< デバッグ要求のWrite窓口。
-constexpr const char *DEBUG_RESULT_UUID = uroa::wire::GattUuidValues::debugResult; ///< デバッグACKのRead窓口。
-constexpr const char *DEBUG_EVENT_UUID = uroa::wire::GattUuidValues::debugEvent; ///< VM状態のRead/Notify窓口。
-constexpr const char *DEBUG_DATA_UUID = uroa::wire::GattUuidValues::debugData; ///< 停止値チャンクのRead窓口。
 constexpr uint32_t PAIRING_CODE = 123456; ///< diagramと共通の教材用BLEペアリングコード。公開設定として扱う。
 // 公開の教材用共通値。robot-wifi.tsのteachingConnectionKeyと揃える。
 constexpr char TEACHING_CONNECTION_KEY[] = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"; ///< Web側のteachingConnectionKeyと合わせる公開の教材用接続キー。

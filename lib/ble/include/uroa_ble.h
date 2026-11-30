@@ -1,216 +1,140 @@
 /**
  * @file uroa_ble.h
- * @brief BLE接続、指令受信、状態通知と認証済み設定転送を管理する。
+ * @brief 生成窓口のGATT公開・認証・Read/Write/Notifyだけを担当する。
+ * @details RPCやVM、機器の意味は解釈しない。接続中の値は窓口番号で保持する。
  */
 #pragma once
-#include <uroa_wire.generated.h>
-#include <mutex>
+#include <protocol_constants.generated.h>
 #include <NimBLEDevice.h>
+#include <array>
 #include <atomic>
 #include <functional>
+#include <memory>
+#include <mutex>
 
 namespace uroa {
     /**
-     * @brief ESP32のBLEサーバー。稼働中はインスタンスとコールバックの参照先を保持する。
-     * @details ESP32のBLEサーバー。NimBLEは基板全体で1つなので、稼働するインスタンスは1つ。 このオブジェクトとコールバックの参照先はファームウェアの稼働中ずっと保持する。
+     * @brief 基板に一つのBLEサーバー。driverと通知先は停止まで保持する。
      */
     class BleTransport : private NimBLEServerCallbacks, private NimBLECharacteristicCallbacks {
         public:
-        static constexpr uint16_t DefaultAttMtu = 23; ///< ATT MTU交渉前の既定値。
-        static constexpr uint16_t NotificationHeaderLength = 3; ///< ATT通知のopcodeとhandleの長さ。
-        std::atomic<bool> connected{false}; ///< BLE接続状態。アプリはload()で参照し、更新はライブラリーに任せる。
-        std::atomic<uint32_t> generation{0}; ///< 接続・切断で更新する世代番号。アプリはload()で参照する。
-        std::atomic<uint16_t> mtu{DefaultAttMtu}; ///< 接続相手と合意したATT MTU。BLEコールバックが更新する。
-        static constexpr uint16_t DeviceInfoMaxLength =
-            wire::DeviceInfoRecordsLimits::MaxBytes; ///< DeviceInfoの1回の書込上限（バイト）。
+        static constexpr uint16_t DefaultAttMtu = 23; ///< 交渉前のATT MTU。
+        static constexpr uint16_t NotificationHeaderLength = 3; ///< ATT通知ヘッダー。
+        static constexpr size_t DeviceInfoMaxLength = ProtocolChannelLimits::DeviceInfo; ///< 生成した一覧上限。
+        std::atomic<bool> connected{false}; ///< 更新はBLEコールバック、外部は参照のみ。
+        std::atomic<uint32_t> generation{0}; ///< 接続・切断で更新する世代。
+        std::atomic<uint16_t> mtu{DefaultAttMtu}; ///< 合意したMTU。
 
         /**
-         * @brief BLEの表示名、GATT UUID、ペアリングコード。
+         * @brief GATTの共通設定。窓口ごとのUUIDと属性は.protoから取得する。
          */
         struct Config {
-            String name;
-            String serviceUuid;
-            String commandUuid;
-            String telemetryUuid;
-            String statusUuid;
-            String configUuid;
-            String resultUuid;
-            String deviceInfoUuid; ///< 機器情報の書込先UUID。空ならCharacteristicを公開しない。
-            String bytecodeUuid; ///< バイトコード転送の書込先。結果UUIDと両方指定した場合に公開する。
-            String bytecodeResultUuid; ///< バイトコード受付結果の読出先。
-            String debugControlUuid; ///< デバッグ要求のWrite窓口。4個のdebug UUID指定時だけ公開する。
-            String debugResultUuid; ///< loop()の要求受付結果のRead窓口。
-            String debugEventUuid; ///< VM停止状態のRead/Notify窓口。
-            String debugDataUuid; ///< 選択したSnapshotチャンクのRead窓口。
-            String rpcControlUuid; ///< RPCの登録・受付確認のWrite窓口。
-            String rpcResultUuid; ///< RPC Controlの結果のRead窓口。
-            String rpcEventUuid; ///< RPCキュー先頭のRead窓口。
-            uint32_t passkey = 123456;
-            uint16_t preferredMtu = DefaultAttMtu; ///< 希望するATT MTU。実際の値は接続相手との交渉で決まる。
-            uint16_t telemetryMaxLength = 20; ///< Telemetry Characteristicの値の最大長。
+            String name; ///< 教材の表示名。
+            String serviceUuid = ProtocolServiceUuid; ///< 共通サービスUUID。
+            uint32_t passkey = 123456; ///< 教材のペアリングコード。
+            uint16_t preferredMtu = DefaultAttMtu; ///< 希望MTU。実際の値は交渉で決まる。
         };
 
         /**
-         * @brief 指令・機器情報の受信、接続世代の変更、認証済み設定と起動完了の通知先。
+         * @brief 接続と開始の物理通知。機能処理は呼ばない。
          */
         struct Callbacks {
-            std::function<void(const uint8_t *, size_t, uint32_t)> command;
-            /** @brief BLEタスクから機器情報を渡す。データは呼出中にコピーし、解釈は制御ループで行う。 */
-            std::function<void(const uint8_t *, size_t, uint32_t)> deviceInfo;
-            /** @brief BLEタスクから最大244バイトの一括転送フレームを渡す。受け手が呼出中に専用領域へコピーする。 */
-            std::function<void(const uint8_t *, size_t, uint32_t)> bytecode;
-            /** @brief デバッグ要求をBLEタスクから渡す。受け手は接続世代と内容を即座にコピーする。 */
-            std::function<void(const uint8_t *, size_t, uint32_t)> debug;
-            /**
-             * @brief RPCフレームを渡す。受け手が即座にコピーし、loopで処理する。
-             */
-            std::function<void(const uint8_t *, size_t, uint32_t)> rpc;
-            std::function<void(bool, uint32_t)> session;
-            // Wi-Fi設定JSONの解釈は外部へ委譲する。BLEは認証と分割転送だけを扱う。
-            std::function<String(const String &)> configure;
-            std::function<void()> started;
+            std::function<void(bool, uint32_t)> session; ///< 接続変更。通信タスクから呼べる。
+            std::function<void()> started; ///< GATT公開直前。開始後の初期化を行う。
         };
 
         /**
-         * @brief 通信開始前のBLEオブジェクトを構築する。
+         * @brief 認証条件を満たす生フレームを共通transportへ渡す。
+         */
+        std::function<void(uint16_t, const uint8_t *, size_t, uint32_t)> receiveFrame;
+        /**
+         * @brief 通信を始めず構築する。
          */
         BleTransport();
         /**
-         * @brief コピーによる状態の複製を禁止する。
+         * @brief 稼働状態のコピーを禁止する。
          */
         BleTransport(const BleTransport &) = delete;
         /**
-         * @brief コピーによる状態の複製を禁止する。
+         * @brief 稼働状態のコピーを禁止する。
          */
         BleTransport &operator=(const BleTransport &) = delete;
         /**
-         * @brief 設定とコールバックを保持し、BLEを開始する。
-         * @param config 教材側から渡す設定。
-         * @param callbacks 稼働中保持するコールバック。
+         * @brief 設定を保持してGATTを開始する。
+         * @param config 共通設定。
+         * @param callbacks 稼働中保持する通知先。
          */
         void begin(const Config &config, const Callbacks &callbacks);
         /**
-         * @brief GATTサービスと広告を開始する。既に稼働中なら何もしない。
+         * @brief 生成した窓口を作り、広告を開始する。
          */
         void start();
         /**
-         * @brief 広告の再開を抑止してBLEを終了する。
+         * @brief 広告の再開を抑止して終了する。
          */
         void stop();
-
         /**
-         * @brief 最新のStatus値を設定し、接続中なら通知する。
-         * @param data 入力または出力のバイト配列。
-         * @param length データ長（バイト）。
+         * @brief Read用のコピーを保持し、宣言されている場合だけNotifyする。
+         * @param channel 生成窓口。
+         * @param data 呼出し中に借用する最終フレーム。
+         * @param length 有効長。
+         * @param sessionGeneration 宛先の接続世代。再接続後のReadへ旧結果を残さない。
+         * @return Read公開またはNotifyを受け付けたらtrue。相手の実行完了ではない。
          */
-        void publishStatus(const uint8_t *data, size_t length);
-        /**
-         * @brief バイトコードの受付結果20バイトを専用コピーへ反映する。GATT値はReadコールバックだけが更新する。
-         * @param data loop()で組み立てた専用の受付結果。
-         * @param length 20バイト以外は更新しない。
-         */
-        void publishBytecodeResult(const uint8_t *data, size_t length);
-        /** @brief デバッグACKをRead値へコピーする。@param data 20バイトの結果。@param length 20。 */
-        void publishDebugResult(const uint8_t *data, size_t length);
-        /** @brief 停止状態をRead/Notifyへコピーする。@param data 20バイトの状態。@param length 20。 */
-        void publishDebugEvent(const uint8_t *data, size_t length);
-        /** @brief Snapshotの選択チャンクを設定する。@param data バイト列。@param length 1〜20。 */
-        void publishDebugData(const uint8_t *data, size_t length);
-        /**
-         * @brief RPC Controlの結果を専用コピーへ反映する。
-         * @param data 20バイトの結果。
-         * @param length 20。
-         */
-        void publishRpcResult(const uint8_t *data, size_t length);
-        /**
-         * @brief RPCキューの先頭を専用コピーへ反映する。
-         * @param data 20バイトの要求または状態。
-         * @param length 20。
-         */
-        void publishRpcEvent(const uint8_t *data, size_t length);
-        /**
-         * @brief 接続中のクライアントへTelemetryを通知する。
-         * @param data 入力または出力のバイト配列。
-         * @param length データ長（バイト）。
-         * @return 送信APIが受理したらtrue。未接続・通知不可・送信失敗はfalse。相手の受信は保証しない。
-         */
-        bool publishTelemetry(const uint8_t *data, size_t length);
+        bool publishChannel(uint16_t channel, const uint8_t *data, size_t length, uint32_t sessionGeneration);
 
         private:
         /**
-         * @brief 認証済みWi-Fi設定JSONの分割受信と応答読出しを処理する。
+         * @brief 各Read窓口の最終値。loopはコピーだけ更新し、GATT値はonReadだけが設定する。
          */
-        class Configuration : public NimBLECharacteristicCallbacks {
-            public:
-            /**
-             * @brief 設定転送の所有元を保持する。
-             * @param owner 稼働中保持する所有元。
-             */
-            explicit Configuration(BleTransport &owner);
+        struct Published {
+            std::unique_ptr<uint8_t[]> data; ///< 窓口の上限だけ確保する領域。
+            size_t capacity = 0; ///< 書込み容量。
+            size_t length = 0; ///< 公開済み長。
+        };
 
-            /**
-             * @brief 設定JSONの受信内容と応答を初期状態へ戻す。
-             */
-            void reset();
-
-            private:
-            /**
-             * @brief BLE書き込みを受け、指令または認証済み設定転送を処理する。
-             */
-            void onWrite(NimBLECharacteristic *, NimBLEConnInfo &) override;
-            /**
-             * @brief 暗号化・認証済みの相手に設定結果を返す。
-             */
-            void onRead(NimBLECharacteristic *, NimBLEConnInfo &) override;
-            BleTransport &owner_;
-            String input_;
-            String reply_;
-        } configuration_;
-
+        Config config_; ///< 稼働中の共通設定。
+        Callbacks callbacks_; ///< 通知先。
+        std::array<NimBLECharacteristic *, ProtocolChannelLimits::Count> channels_{}; ///< 生成窓口とGATT。
+        std::array<Published, ProtocolChannelLimits::Count> published_; ///< Read用コピー。
+        std::mutex valuesMutex_; ///< Readとloopのコピーを排他する。
+        std::atomic<bool> stopping_{false}; ///< deinit中は再広告・公開を行わない。
+        bool running_ = false; ///< GATT公開中。開始・停止はloopだけが行う。
         /**
-         * @brief 接続世代を更新して接続を通知する。
+         * @brief 接続世代を更新し、非同期のペアリングを開始する。
+         * @param server 接続したサーバー。
+         * @param peer 接続情報。
          */
-        void onConnect(NimBLEServer *, NimBLEConnInfo &) override;
+        void onConnect(NimBLEServer *server, NimBLEConnInfo &peer) override;
         /**
-         * @brief 非同期の認証結果をログへ記録する。接続と認証の分担はuroa_ble.cppを参照する。
-         * @param info 認証完了時の接続情報。
+         * @brief 暗号化・MITM認証の結果を記録する。
+         * @param peer 接続情報。
          */
-        void onAuthenticationComplete(NimBLEConnInfo &info) override;
-        /** @brief ATT MTU交渉の結果を公開状態へ反映する。@param value 合意したMTU。 */
-        void onMTUChange(uint16_t value, NimBLEConnInfo &) override;
+        void onAuthenticationComplete(NimBLEConnInfo &peer) override;
         /**
-         * @brief 切断を通知し、通常の切断なら広告を再開する。
-         * @param reason 切断理由または制御の停止理由。
+         * @brief 合意したMTUを反映する。
+         * @param value MTU。
+         * @param peer 接続情報。
          */
-        void onDisconnect(NimBLEServer *, NimBLEConnInfo &, int reason) override;
+        void onMTUChange(uint16_t value, NimBLEConnInfo &peer) override;
         /**
-         * @brief BLE書き込みを受け、指令または認証済み設定転送を処理する。
+         * @brief 切断を通知し、通常切断なら再広告する。
+         * @param server サーバー。
+         * @param peer 接続情報。
+         * @param reason 理由。
          */
-        void onWrite(NimBLECharacteristic *, NimBLEConnInfo &) override;
+        void onDisconnect(NimBLEServer *server, NimBLEConnInfo &peer, int reason) override;
         /**
-         * @brief 専用コピーからBytecode Result・Debug Event・RPC Result/EventのGATT値を設定する。
+         * @brief 属性と認証を確認して生フレームを渡す。
+         * @param characteristic 書込み窓口。
+         * @param peer 接続情報。
          */
-        void onRead(NimBLECharacteristic *, NimBLEConnInfo &) override;
-        Config config_;
-        Callbacks callbacks_;
-        NimBLECharacteristic *deviceInfo_ = nullptr; ///< 機器情報の書込窓口。専用コールバックへ渡す。
-        std::mutex readValueMutex_; ///< Bytecode Result・Debug Event・RPC Result/Eventの専用コピーを排他する。
-        uint8_t debugEventValue_[20]{}; ///< loop()が更新し、onReadがGATTへ反映するVM状態。
-        uint8_t bytecodeResultValue_[20]{}; ///< loop()が更新し、onReadがコピーする。GATT値との同時書換えを避ける。
-        uint8_t rpcResultValue_[20]{}; ///< RPC操作の受付結果。readValueMutex_で排他する。
-        uint8_t rpcEventValue_[20]{}; ///< ACK前の先頭要求。readValueMutex_で排他する。
-        NimBLECharacteristic *rpcControl_ = nullptr; ///< RPCフレームのWrite窓口。
-        NimBLECharacteristic *rpcResult_ = nullptr; ///< RPC受付結果のRead窓口。
-        NimBLECharacteristic *rpcEvent_ = nullptr; ///< RPC要求のRead窓口。最新値上書き型の通知と分離する。
-        NimBLECharacteristic *bytecode_ = nullptr; ///< バイトコード分割転送の書込窓口。
-        NimBLECharacteristic *bytecodeResult_ = nullptr; ///< onReadだけが更新する受付結果のRead窓口。
-        NimBLECharacteristic *debugControl_ = nullptr; ///< 要求は専用キューへコピーする。
-        NimBLECharacteristic *debugResult_ = nullptr; ///< 要求ACK。停止Notifyで上書きしない。
-        NimBLECharacteristic *debugEvent_ = nullptr; ///< 停止情報。Readでも取りこぼしを回復できる。
-        NimBLECharacteristic *debugData_ = nullptr; ///< loop()で選択した不変Snapshotのチャンク。
-        NimBLECharacteristic *telemetry_ = nullptr;
-        NimBLECharacteristic *status_ = nullptr;
-        std::atomic<bool> stopping_{false};
-        bool running_ = false;
+        void onWrite(NimBLECharacteristic *characteristic, NimBLEConnInfo &peer) override;
+        /**
+         * @brief 排他したコピーを取得してReadへ反映する。
+         * @param characteristic Read窓口。
+         * @param peer 接続情報。
+         */
+        void onRead(NimBLECharacteristic *characteristic, NimBLEConnInfo &peer) override;
     };
 }

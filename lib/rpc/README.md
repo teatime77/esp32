@@ -1,21 +1,18 @@
 # UroaRPC
 
-両端で同じ役割と公開メソッドを持つ共通RPCの**宣言だけ**を置く。処理本体とアプリへの接続は未実装。
+uroaの`diagram/ts/rpc`と対称な共通基盤を実装する。要求の進行・受付と結果の区別・分割・期限・取消を機能サービスから分離する。
 
-| 役割 | ESP32 | uroaのdiagram/ts/rpc |
-|---|---|---|
-| 要求・返信・通知 | [uroa_rpc.h](include/uroa_rpc.h)のRpc | rpc.tsのRpc |
-| uint8列の送信 | [byte_sender.h](include/byte_sender.h)のByteSender | byte-sender.tsのByteSender |
-| uint8列の受信 | [byte_receiver.h](include/byte_receiver.h)のByteReceiver | byte-receiver.tsのByteReceiver |
-| 共通期限 | [rpc_deadline.h](include/rpc_deadline.h)のRpcDeadline | rpc-deadline.tsのRpcDeadline |
-| 公開型 | [rpc_types.h](include/rpc_types.h) | rpc-types.ts |
+| 役割 | ソース |
+|---|---|
+| 要求・完了・購読・取消 | [uroa_rpc.h](include/uroa_rpc.h)・[uroa_rpc.cpp](src/uroa_rpc.cpp) |
+| ESP32発のRemote要求と引数配送 | [rpc_remote.cpp](src/rpc_remote.cpp) |
+| 完成本体の共通受信と機能への所有移譲 | [rpc_transfers.cpp](src/rpc_transfers.cpp) |
+| uint8列送受信 | [byte_sender.h](include/byte_sender.h)・[byte_receiver.h](include/byte_receiver.h)と対応するcpp |
+| 共通期限 | [rpc_deadline.h](include/rpc_deadline.h)と対応するcpp |
+| 公開型・機能の接続 | [rpc_types.h](include/rpc_types.h)・[RpcBindings](include/uroa_rpc.h) |
 
-Sender／Receiverは各端末から見た役割を表す。バイトコードはブラウザのSender→ESP32のReceiver、SnapshotはESP32のSender→ブラウザのReceiverへ渡す。旧宣言のwire_upload.h／wire_download.hは削除し、互換ラッパーは設けない。アプリ内の既存WireUploadはまだ変更しない。
+配置・操作番号・ACKの条件はprotocolの生成コードへ委譲する。機器・VM・UIの処理は[services](../services/README.md)へ置く。通信タスクは`enqueue`だけを呼び、制御ループが`tick`し、`takeResult`で完了を一度取り出す。使い方・所有権・制約は各ヘッダーの仕様コメントを参照する。
 
-両端とも要求を登録してすぐ戻り、tickで有限量を進め、takeResultで完了を取り出す。受付ACKと実行完了を区別する。PromiseやGATTのRead／Write、通信タスクは環境別の接続側で扱う。
+結果待ちと転送無進捗を共通管理する。追加CRC・自動再送・動的指紋は持たない。Worker受付ACKはメソッド完了ではない。VMのFuture構文・値への反映は後続段階であり、基盤の結果配送の実装と区別する。
 
-日本語コメントに引数・結果・所有権・呼出元を記載する。C++の参照・所有移譲・破棄とTypeScriptの領域参照、C++の関数ポインター用contextとTypeScriptのクロージャーは言語上の差として残す。RpcContextは接続識別の値コピーを持ち、非同期の結果返送まで安全に保持できる。
-
-ControlTransportはtransport側のクラスとして前方宣言し、ControlSession・ControlSourceはtransport_types.hを使う。Code・byte列・メソッド参照はprotocol_types.hで一度だけ宣言する。機器・VM・アプリには依存しない。Codeと上限は実装時に.protoからの共通生成へ接続する。
-
-[src/uroa_rpc.cpp](src/uroa_rpc.cpp)はヘッダーの読込みのみ。本ライブラリーはまだplatformio.iniへ追加していない。宣言したクラスの使用には処理本体が必要で、現在はリンクできない。通信動作の確認も行っていない。
+ビルド・未確認範囲は[記録](../../docs/build-and-test.md)を参照する。実BLE／Wi-Fi・実機動作の確認は別に行う。

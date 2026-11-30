@@ -4,10 +4,11 @@
  * @details TypeScriptのcontrol-transport.tsと対になる。protocolの生成経路表を利用し、
  * ブラウザのGATT／HTTPとESP32のGATT公開／HTTPサーバーの差をdriver内へ分ける。
  * 受信はRpc::enqueueへ渡す。RPC待ち列・応答照合・分割再構築・再送はここへ作らない。
- * 既存アプリのControlTransportはまだ置換せず、同時に取り込まない。実装は未追加。
+ * BLE／Wi-Fi driverの共通窓口を束縛し、アプリとRpcが同じ接続識別を使う。
  */
 #pragma once
 #include "transport_types.h"
+#include <atomic>
 
 /**
  * @brief 接続・操作権・世代を照合し、一件ずつのI/Oと受信通知を担当する。
@@ -84,4 +85,16 @@ class ControlTransport {
      * @brief I/O受付とwatchの停止を要求する。参照はchangedのStopped通知まで保持する。
      */
     void stop();
+
+    private:
+    TransportConfig config_; ///< 稼働中のdriver参照。
+    TransportCallbacks callbacks_; ///< 通知先。通信受付はenqueueだけを呼ぶ。
+    std::atomic<bool> accepting_{false}; ///< 通信タスクからの受付を許可する。
+    ControlSession seen_; ///< loopで最後に通知した接続。
+    bool ready_ = false; ///< 接続通知済み。
+    bool stopping_ = false; ///< 次のtickで停止を通知する。
+    uint32_t nextId_ = 0; ///< ローカルI/O番号。
+    uint32_t operationId_ = 0; ///< 次のtickで完了を通知するI/O。
+    ControlSession operationSession_; ///< 送信時の接続。
+    uroa::RpcCode operationCode_ = uroa::RpcCode::Ok; ///< driverへの公開結果。
 };

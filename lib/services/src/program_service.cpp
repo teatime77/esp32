@@ -1,18 +1,10 @@
 /**
- * @file bytecode_receiver.cpp
- * @brief 一括転送version=3を蓄積しloop()でコード・PCを検証する。
- * @details 通信の中心契約はuroa/diagram/ts/ble-wifi/bytecode-transfer.ts先頭。
- * 受信領域の確保・コピーは通信タスクでmutex排他し、命令検証・確定はloop()で行う。
- * 確定コードはRAMへ保持し、Flash保存は行わない。
- * フレーム・Bundle・Resultと段階転送の接続表はwire.protoから生成し、wire_upload.cppへ蓄積を委譲する。
- * コード本体の命令検証・受信位置・所有権と検証後の確定を扱う。通信CRCと自動再送は持たない。
+ * @file program_service.cpp
+ * @brief 完成したバンドルの意味検証と所有権の受け取り。
  */
-#include <uroa_wire.generated.h>
-#include "bytecode_receiver.h"
-#include "bytecode_format.h"
+#include "program_service.h"
 #include <cstring>
 #include <new>
-
 using BytecodeFormat::Opcode;
 
 namespace {
@@ -92,162 +84,9 @@ namespace {
 }
 
 /**
- * @brief mutexと配送先を準備する。
- * @param publish Result配送。
- * @param current 世代照合。
+ * @copydoc ProgramService::validatePcs
  */
-void BytecodeReceiver::begin(const std::function<void(const uint8_t *, size_t, const ControlSession &)> &publish,
-    const std::function<bool(const ControlSession &)> &current) {
-    publish_ = publish;
-    current_ = current;
-    lock_ = xSemaphoreCreateMutex();
-}
-
-/**
- * @brief 最初のエラーを保持する。
- * @param code 結果。
- */
-void BytecodeReceiver::reject(Code code) {
-    if (error_ == Ok) {
-        error_ = code;
-    }
-    upload_.cancel();
-    state_ = Failed;
-    dirty_ = true;
-}
-
-/**
- * @brief 通信タスクでヘッダーを検査して専用領域へコピーする。
- * @param data フレーム。
- * @param length 長さ。
- * @param session 接続世代。
- * @details BEGINで最大MaxBundleまで確保する。DATAは順序・範囲だけを検査し、VMを操作しない。
- * mutex内のメモリ確保失敗もResultで保持する。キュー4件という受信容量の制限は使用しない。
- * 新旧コードとPC一覧を同時保持できるRAMが必要。確保失敗はエラーにし、部分コードを実行しない。
- */
-void BytecodeReceiver::enqueue(const uint8_t *data, size_t length, ControlSession session) {
-    if (!lock_ || !data || !current_ || !current_(session)) {
-        return;
-    }
-    xSemaphoreTake(lock_, portMAX_DELAY);
-    if (session.source != session_.source || session.generation != session_.generation) {
-        upload_.cancel();
-        session_ = session;
-        transferId_ = 0;
-        error_ = Ok;
-        state_ = Idle;
-    }
-    if (length < uroa::wire::TransferHeaderLayout::ByteLength || length > MaxFrame ||
-        data[uroa::wire::TransferHeaderLayout::version] != uroa::wire::TransferHeaderLayout::versionDefault) {
-        reject(Format);
-        xSemaphoreGive(lock_);
-        return;
-    }
-    const auto header = uroa::wire::readTransferHeader(data);
-    const uint8_t op = header.op;
-    const uint16_t id = header.transfer;
-    const uint16_t seq = header.sequence;
-    const uint32_t pos = header.position;
-    if (op == Begin && id > transferId_ && seq == 1 && !deploymentPending) {
-        upload_.cancel();
-        transferId_ = id;
-        sequence_ = 1;
-        operation_ = Begin;
-        error_ = Ok;
-        upload_.received = 0;
-        upload_.total = pos;
-        state_ = Receiving;
-        const Code result = pos < uroa::wire::BundleHeaderLayout::ByteLength
-            ? Range
-            : upload_.accept(uroa::wire::ProgramUpload, op, data, length, MaxBundle);
-        if (result != Ok) {
-            reject(result);
-        }
-        dirty_ = true;
-        xSemaphoreGive(lock_);
-        return;
-    }
-    // 古い転送と同じCOMMITの重複は処理せず、確定した結果を維持する。
-    if (id != transferId_ || error_ != Ok || (!upload_.receiving && op == Commit) || upload_.sealed) {
-        xSemaphoreGive(lock_);
-        return;
-    }
-    if (!upload_.receiving || seq != uint16_t(sequence_ + 1)) {
-        reject(Order);
-    }
-    else {
-        sequence_ = seq;
-        operation_ = op;
-        if (op == Abort && length == uroa::wire::TransferHeaderLayout::ByteLength && pos == 0) {
-            reject(Start);
-        }
-        else if (op == Data || op == Commit) {
-            const Code result = upload_.accept(uroa::wire::ProgramUpload, op, data, length, MaxBundle);
-            if (result != Ok) {
-                reject(result);
-            }
-        }
-        else {
-            reject(Order);
-        }
-    }
-    dirty_ = true;
-    xSemaphoreGive(lock_);
-}
-
-/**
- * @brief 接続・期限・全体検証をloop()で処理する。
- * @param connected 接続。
- * @param session 世代。
- */
-void BytecodeReceiver::process(bool connected, ControlSession session) {
-    if (!lock_) {
-        return;
-    }
-    xSemaphoreTake(lock_, portMAX_DELAY);
-    if (!connected || session.source != session_.source || session.generation != session_.generation) {
-        upload_.cancel();
-        deploymentPending = false;
-        session_ = session;
-        transferId_ = 0;
-        sequence_ = 0;
-        error_ = Ok;
-        state_ = Idle;
-        operation_ = None;
-        upload_.received = 0;
-        upload_.total = 0;
-        dirty_ = true;
-    }
-    else if (upload_.expired(uroa::wire::ProgramUpload)) {
-        reject(Timeout);
-    }
-    else if (upload_.sealed) {
-        upload_.sealed = false;
-        const Code result = adopt();
-        if (result != Ok) {
-            reject(result);
-        }
-        else {
-            deploymentPending = true;
-        }
-        dirty_ = true;
-    }
-    const bool publish = dirty_;
-    xSemaphoreGive(lock_);
-    if (publish) {
-        publishResult();
-    }
-}
-
-/**
- * @brief 検証済みコードとPC列を照合する。
- * @param image コード。
- * @param imageLength イメージ全長。
- * @param pcs little endian列。
- * @param count 個数。
- * @return 全一致。
- */
-bool BytecodeReceiver::validatePcs(const uint8_t *image, size_t imageLength, const uint8_t *pcs, uint32_t count) {
+bool ProgramService::validatePcs(const uint8_t *image, size_t imageLength, const uint8_t *pcs, uint32_t count) {
     BytecodeFormat::Image view;
     if (!BytecodeFormat::parseImage(image, imageLength, view)) {
         return false;
@@ -274,12 +113,13 @@ bool BytecodeReceiver::validatePcs(const uint8_t *image, size_t imageLength, con
 }
 
 /**
- * @brief 全件検証後だけコードとPC一覧の所有領域を置換する。
- * @return 検証結果。
- * @details 確定バッファ先頭へコードを移し、末尾PC列も同じ所有領域に保持する。
+ * @copydoc ProgramService::adopt
  */
-BytecodeReceiver::Code BytecodeReceiver::adopt() {
-    const uint8_t *p = upload_.bytes.get();
+ProgramService::Code ProgramService::adopt(uroa::RpcOwnedBytes &&body) {
+    if (body.length < uroa::wire::BundleHeaderLayout::ByteLength || !body.data) {
+        return Format;
+    }
+    const uint8_t *p = body.data.get();
     // BEGINでヘッダーを収める全長を確認し、全バイト受信後にだけ呼ぶ。
     const auto header = uroa::wire::readBundleHeader(p);
     const uint32_t length = header.length;
@@ -290,7 +130,7 @@ BytecodeReceiver::Code BytecodeReceiver::adopt() {
         header.version != uroa::wire::BundleHeaderLayout::versionDefault || header.flags > 1 || length < 16 ||
         length > MaxLength || bpCount > uroa::wire::ProgramBundleLimits::Breakpoints ||
         pointsCount > uroa::wire::ProgramBundleLimits::Points ||
-        uint64_t(pcOffset) + uint64_t(bpCount + pointsCount) * 2 != upload_.total) {
+        uint64_t(pcOffset) + uint64_t(bpCount + pointsCount) * 2 != body.length) {
         return Format;
     }
     const Code valid = validate(p + uroa::wire::BundleHeaderLayout::ByteLength, length);
@@ -298,7 +138,7 @@ BytecodeReceiver::Code BytecodeReceiver::adopt() {
         !validatePcs(p + uroa::wire::BundleHeaderLayout::ByteLength, length, p + pcOffset + bpCount * 2, pointsCount)) {
         return Invalid;
     }
-    if (!current_(session_) || programRevision == UINT32_MAX) {
+    if (programRevision == UINT32_MAX) {
         return Start;
     }
     startRequested = (header.flags & 1) != 0;
@@ -306,8 +146,9 @@ BytecodeReceiver::Code BytecodeReceiver::adopt() {
     breakpointCount = bpCount;
     stepCount = pointsCount;
     // ESP32はlittle endian。new[]先頭+偶数offsetのPC列はuint16_tとして整列する。
-    std::memmove(upload_.bytes.get(), p + uroa::wire::BundleHeaderLayout::ByteLength, length);
-    program = std::move(upload_.bytes);
+    program = std::move(body.data);
+    image = program.get() + uroa::wire::BundleHeaderLayout::ByteLength;
+    body.length = 0;
     breakpoints = reinterpret_cast<const uint16_t *>(program.get() + pcOffset);
     stepPoints = breakpoints + bpCount;
     ++programRevision;
@@ -315,85 +156,9 @@ BytecodeReceiver::Code BytecodeReceiver::adopt() {
 }
 
 /**
- * @brief PC設定と必要なVM開始の結果を確定する。
- * @param success 成否。
+ * @copydoc ProgramService::validate
  */
-void BytecodeReceiver::completeDeployment(bool success) {
-    if (!lock_) {
-        return;
-    }
-    xSemaphoreTake(lock_, portMAX_DELAY);
-    if (deploymentPending) {
-        deploymentPending = false;
-        if (!success || !current_(session_)) {
-            reject(Start);
-        }
-        else {
-            state_ = startRequested ? Started : Ready;
-            dirty_ = true;
-        }
-    }
-    xSemaphoreGive(lock_);
-    publishResult();
-}
-
-/**
- * @brief 未完了転送・開始待ちを取り消す。
- */
-void BytecodeReceiver::cancelDeployment() {
-    if (!lock_) {
-        return;
-    }
-    xSemaphoreTake(lock_, portMAX_DELAY);
-    if (upload_.receiving || upload_.sealed || deploymentPending) {
-        deploymentPending = false;
-        reject(Start);
-    }
-    xSemaphoreGive(lock_);
-}
-
-/**
- * @brief 排他して結果値を取得し、生成した返信を排他外で配送する。
- * @details 版・予約領域はmakeTransferResultが宣言どおりに埋める。確定状態と世代は本受信器が所有する。
- */
-void BytecodeReceiver::publishResult() {
-    uroa::wire::TransferResult packet;
-    ControlSession session;
-    if (lock_) {
-        xSemaphoreTake(lock_, portMAX_DELAY);
-        packet = uroa::wire::makeTransferResult(
-            error_, transferId_, MaxFrame, operation_, state_, upload_.received, programRevision);
-        session = session_;
-        dirty_ = false;
-        xSemaphoreGive(lock_);
-    }
-    else {
-        packet = uroa::wire::makeTransferResult(Memory, 0, MaxFrame, None, Failed, 0, 0);
-    }
-    uint8_t result[uroa::wire::TransferResultLayout::ByteLength];
-    uroa::wire::writeTransferResult(result, packet);
-    if (publish_) {
-        publish_(result, sizeof result, session);
-    }
-}
-
-/**
- * @brief ヘッダー・関数表・命令境界・オペランドを検証する。
- * @param data 全体。
- * @param length 長さ。
- * @return 結果。
- *
- * @details
- * - バイナリの識別子・版・開始PC・予約領域・全体長・上限。
- * - 関数範囲の順序・連続性・長さ、フレームのスロット数。
- * - 共通bytecode_format.cppによるversion=7の固定配置・本体型表・命令長。
- * - opcode・所属範囲、各範囲の末尾HALT／RET。
- * - 大域・局所変数の位置、CALL先の関数入口への一致。
- * - 分岐先が同じ所属範囲内の命令先頭であること。
- * - float32リテラルが有限であること。
- * - 根の数が引数・局所領域内であり、GC_LOOPの入口PCが所属スコープと一致すること。
- */
-BytecodeReceiver::Code BytecodeReceiver::validate(const uint8_t *data, size_t length) {
+ProgramService::Code ProgramService::validate(const uint8_t *data, size_t length) {
     BytecodeFormat::Image view;
     if (!BytecodeFormat::parseImage(data, length, view)) {
         return Invalid;

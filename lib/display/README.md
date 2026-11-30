@@ -50,7 +50,7 @@ void loop() {
 
 ## PythonのDisplayからの利用
 
-diagram-controlは[DeviceNative](../../app/diagram-control/src/device_native.cpp)を通してこのライブラリーを呼ぶ。API宣言はuroaの[device.pyi](../../../uroa/diagram/python/device.pyi)。既存のクラス・メソッド・ABI指紋は変更しない。
+diagram-controlは[DeviceNative](../services/src/device_native.cpp)を通してこのライブラリーを呼ぶ。API宣言はuroaの[device.pyi](../../../uroa/diagram/python/device.pyi)。既存のクラス・メソッド・ABI指紋は変更しない。
 
 このPythonサブセットでは機器APIをimportせずに利用する。
 
