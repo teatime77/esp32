@@ -334,8 +334,11 @@ namespace {
      * @param length バイト数。
      */
     void publishControlReply(const uint8_t *bytes, size_t length) {
-        commonRpc.publish(
+        const auto code = commonRpc.publish(
             static_cast<uint16_t>(uroa::ProtocolChannelId::Status), {bytes, length}, controlTransport.currentSession());
+        if (code != uroa::RpcCode::Ok) {
+            Serial.printf("Control reply publish failed: code=%u len=%u\n", unsigned(code), unsigned(length));
+        }
     }
 
     /**
@@ -916,7 +919,10 @@ bool uroa::beginDiagramServices(const DiagramConfig &config) {
     transports.wifi = &network;
     TransportCallbacks callbacks;
     callbacks.received = [](void *, uint16_t channel, RpcByteView bytes, const ControlSession &session) {
-        if (commonRpc.enqueue(channel, bytes, session) != uroa::RpcCode::Ok) {
+        const auto code = commonRpc.enqueue(channel, bytes, session);
+        if (code != uroa::RpcCode::Ok) {
+            Serial.printf("RPC enqueue failed: ch=%u len=%u code=%u\n", unsigned(channel), unsigned(bytes.length),
+                unsigned(code));
             mustStop.store(true);
         }
     };

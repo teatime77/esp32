@@ -14,6 +14,8 @@
 
 その後、シリアル直接受信中のブラウザー再試行でもGATT接続失敗が再現し、ESP32側に接続・切断ログはなかった。WindowsのBluetoothLEDevice APIでも、同じ基板への未キャッシュGATTサービス取得はUnreachable、ConnectionStatusはDisconnected、アクセス許可はAllowedだった。ESP32の起動とアプリ一致は確認済みだが、ブラウザー外でも接続失敗が再現しており、無線接続・Windowsスタック・ESP32のBLE層の原因は未確定。TP-Link BluetoothアダプターのPnP再起動はAccess is deniedとなり実行できず、ユーザーへBluetoothのオフ・オンによる再試行とブラウザーのdevice-logを依頼した。Windowsの登録機器・認証情報は削除していない。テスト・模擬テストは実行していない。
 
+2026-12-01追記：その後のINFO応答待ちの問題は、uroa側の[Read占有の修正](../../uroa/docs/build-and-test.md)へつながった。修正後、ユーザーから簡単な実機テストが動作したとの報告を受けた。個別の試験内容・対象機能は未記録。
+
 ## Protocol・transport・Rpcと既存機能の移行（2026-11-30）
 
 対称な共通基盤を実装し、機器・プログラム・デバッグ・Browser通知・Wi-Fi設定を接続した。app/srcはmain.cppとdevice_name.cppだけとし、機能層をlib/services、共有VMをlib/vm、カメラをlib/cameraへ移した。現行構成は[architecture](architecture.md)、詳細な仕様・行数と後続の言語・VM拡張はuroaの[完成形仕様](../../uroa/docs/diagram/python/rpc-specification.md)・[計画](../../uroa/docs/diagram/python/rpc-implementation-plan.md)を参照する。

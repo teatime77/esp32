@@ -136,5 +136,12 @@ namespace uroa {
          * @param peer 接続情報。
          */
         void onRead(NimBLECharacteristic *characteristic, NimBLEConnInfo &peer) override;
+        /**
+         * @brief Notify購読の変更を記録する。
+         * @param characteristic 対象の窓口。
+         * @param peer 接続情報。
+         * @param subValue CCCDの購読値。
+         */
+        void onSubscribe(NimBLECharacteristic *characteristic, NimBLEConnInfo &peer, uint16_t subValue) override;
     };
 }

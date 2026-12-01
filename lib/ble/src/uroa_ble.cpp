@@ -125,16 +125,23 @@ namespace uroa {
         uint16_t channel, const uint8_t *data, size_t length, uint32_t sessionGeneration) {
         if (!running_ || stopping_.load() || channel == 0 || channel >= channels_.size() ||
             channels_[channel] == nullptr) {
+            Serial.printf("BLE publish rejected: ch=%u running=%d stopping=%d\n", unsigned(channel),
+                int(running_), int(stopping_.load()));
             return false;
         }
         ProtocolChannel info;
         if (protocol_codec::channelInfo(channel, info) != RpcCode::Ok || (!info.readable && !info.notifiable) ||
             length > published_[channel].capacity || (length > 0 && data == nullptr)) {
+            Serial.printf("BLE publish invalid: ch=%u len=%u cap=%u\n", unsigned(channel), unsigned(length),
+                unsigned(published_[channel].capacity));
             return false;
         }
         {
             std::lock_guard<std::mutex> guard(valuesMutex_);
             if (!connected.load() || generation.load() != sessionGeneration) {
+                Serial.printf("BLE publish stale: ch=%u conn=%d gen=%lu req=%lu\n", unsigned(channel),
+                    int(connected.load()), static_cast<unsigned long>(generation.load()),
+                    static_cast<unsigned long>(sessionGeneration));
                 return false;
             }
             if (length > 0) {
@@ -142,9 +149,15 @@ namespace uroa {
             }
             published_[channel].length = length;
         }
-        if (info.notifiable && connected.load() && generation.load() == sessionGeneration &&
-            length + NotificationHeaderLength <= mtu.load()) {
-            channels_[channel]->notify(data, length);
+        if (info.notifiable && connected.load() && generation.load() == sessionGeneration) {
+            const uint16_t currentMtu = mtu.load();
+            if (length + NotificationHeaderLength <= currentMtu) {
+                const bool sent = channels_[channel]->notify(data, length);
+            }
+            else {
+                Serial.printf("BLE notify skipped (MTU): ch=%u len=%u mtu=%u\n", unsigned(channel), unsigned(length),
+                    unsigned(currentMtu));
+            }
         }
         return true;
     }
@@ -160,6 +173,9 @@ namespace uroa {
             ProtocolChannel info;
             protocol_codec::channelInfo(channel, info);
             if (!info.writable || (!info.requiresControl && (!peer.isEncrypted() || !peer.isAuthenticated()))) {
+                Serial.printf("BLE write rejected: ch=%u writable=%d ctrl=%d enc=%d auth=%d\n", unsigned(channel),
+                    int(info.writable), int(info.requiresControl), int(peer.isEncrypted()),
+                    int(peer.isAuthenticated()));
                 return;
             }
             const uint16_t clear = protocol_codec::clearReplyOnWrite(channel);
@@ -169,7 +185,8 @@ namespace uroa {
             }
             if (receiveFrame) {
                 const auto value = characteristic->getValue();
-                receiveFrame(channel, reinterpret_cast<const uint8_t *>(value.data()), value.size(), generation.load());
+                const uint32_t currentGeneration = generation.load();
+                receiveFrame(channel, reinterpret_cast<const uint8_t *>(value.data()), value.size(), currentGeneration);
             }
             return;
         }
@@ -186,6 +203,8 @@ namespace uroa {
             ProtocolChannel info;
             protocol_codec::channelInfo(channel, info);
             if (!info.requiresControl && (!peer.isEncrypted() || !peer.isAuthenticated())) {
+                Serial.printf("BLE read rejected: ch=%u enc=%d auth=%d\n", unsigned(channel),
+                    int(peer.isEncrypted()), int(peer.isAuthenticated()));
                 characteristic->setValue("{}");
                 return;
             }
@@ -201,6 +220,20 @@ namespace uroa {
             const uint32_t window = std::min<uint32_t>(512, peer.getMTU() > 3 ? peer.getMTU() - 3 : 0);
             protocol_codec::channelWindow(channel, bytes, length, window);
             characteristic->setValue(bytes, length);
+            return;
+        }
+    }
+
+    /**
+     * @copydoc BleTransport::onSubscribe
+     */
+    void BleTransport::onSubscribe(NimBLECharacteristic *characteristic, NimBLEConnInfo &peer, uint16_t subValue) {
+        for (uint16_t channel = 1; channel < channels_.size(); channel++) {
+            if (channels_[channel] != characteristic) {
+                continue;
+            }
+            Serial.printf("BLE subscribe: ch=%u sub=%u handle=%u\n", unsigned(channel), unsigned(subValue),
+                unsigned(peer.getConnHandle()));
             return;
         }
     }
@@ -223,30 +256,37 @@ namespace uroa {
             }
             connected.store(true);
         }
+        const uint32_t currentGeneration = generation.load();
         if (callbacks_.session) {
-            callbacks_.session(true, generation.load());
+            callbacks_.session(true, currentGeneration);
         }
-        Serial.println("BLE connected");
+        Serial.printf("BLE connected: handle=%u mtu=%u enc=%d auth=%d bond=%d gen=%lu\n",
+            unsigned(peer.getConnHandle()), unsigned(peer.getMTU()), int(peer.isEncrypted()),
+            int(peer.isAuthenticated()), int(peer.isBonded()), static_cast<unsigned long>(currentGeneration));
         Serial.printf("BLE setup pairing code: %06lu\n", static_cast<unsigned long>(config_.passkey));
-        if (!peer.isAuthenticated() && !NimBLEDevice::startSecurity(peer.getConnHandle())) {
-            Serial.println("BLE pairing start FAILED");
+        if (!peer.isAuthenticated()) {
+            const bool started = NimBLEDevice::startSecurity(peer.getConnHandle());
+            Serial.printf("BLE pairing start: %s\n", started ? "OK" : "FAILED");
         }
     }
 
     /**
      * @copydoc BleTransport::onDisconnect
      */
-    void BleTransport::onDisconnect(NimBLEServer *, NimBLEConnInfo &, int reason) {
+    void BleTransport::onDisconnect(NimBLEServer *, NimBLEConnInfo &peer, int reason) {
+        const bool stopping = stopping_.load();
         connected.store(false);
         mtu.store(DefaultAttMtu);
-        if (stopping_.load()) {
+        if (stopping) {
+            Serial.printf("BLE disconnected while stopping: handle=%u reason=%d\n", unsigned(peer.getConnHandle()),
+                reason);
             return;
         }
         ++generation;
         if (callbacks_.session) {
             callbacks_.session(false, generation.load());
         }
-        Serial.printf("BLE disconnected: reason=%d\n", reason);
+        Serial.printf("BLE disconnected: handle=%u reason=%d\n", unsigned(peer.getConnHandle()), reason);
         Serial.println(
             NimBLEDevice::startAdvertising() ? "BLE advertising restarted" : "BLE advertising restart FAILED");
     }

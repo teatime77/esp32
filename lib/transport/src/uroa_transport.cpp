@@ -4,6 +4,7 @@
  * @details 通信タスクの受信はRpcの所有待ち列へ渡す。VMと機器には触れない。
  */
 #include "uroa_transport.h"
+#include <Arduino.h>
 #include <uroa_protocol.h>
 #include <uroa_ble.h>
 #include <uroa_wifi.h>
@@ -38,6 +39,14 @@ RpcCode ControlTransport::begin(const TransportConfig &config, const TransportCa
                 bytes.data = data;
                 bytes.length = length;
                 callbacks_.received(callbacks_.context, channel, bytes, session);
+            }
+            else {
+                Serial.printf("Transport BLE drop: ch=%u len=%u gen=%lu acc=%d conn=%d curGen=%lu wifi=%d bleUnavail=%d\n",
+                    unsigned(channel), unsigned(length), static_cast<unsigned long>(generation),
+                    int(accepting_.load()), int(config_.ble->connected.load()),
+                    static_cast<unsigned long>(config_.ble->generation.load()),
+                    int(config_.wifi != nullptr && config_.wifi->connected.load()),
+                    int(config_.wifi != nullptr && config_.wifi->bleUnavailable()));
             }
         };
     }
@@ -131,6 +140,8 @@ size_t ControlTransport::maxPayload(uint16_t channel, const ControlSession &sess
 TransportOperation ControlTransport::send(uint16_t channel, uroa::RpcByteView bytes, const ControlSession &session) {
     TransportOperation operation;
     if (!canUse(channel, session)) {
+        Serial.printf("Transport send unavailable: ch=%u src=%u gen=%lu\n", unsigned(channel),
+            unsigned(session.source), static_cast<unsigned long>(session.generation));
         operation.code = RpcCode::Unavailable;
         return operation;
     }
@@ -139,6 +150,8 @@ TransportOperation ControlTransport::send(uint16_t channel, uroa::RpcByteView by
         return operation;
     }
     if ((bytes.length > 0 && bytes.data == nullptr) || bytes.length > maxPayload(channel, session)) {
+        Serial.printf("Transport send invalid: ch=%u len=%u max=%u\n", unsigned(channel), unsigned(bytes.length),
+            unsigned(maxPayload(channel, session)));
         operation.code = RpcCode::InvalidArgument;
         return operation;
     }
